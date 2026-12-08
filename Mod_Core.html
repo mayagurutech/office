@@ -870,6 +870,7 @@
     </div>
     <div id="bill-bulk-bar" class="hidden mb-3 flex flex-wrap items-center gap-3 bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-3">
         <span class="text-sm font-bold text-indigo-700"><span id="bill-bulk-count">0</span> bill(s) selected</span>
+        <label class="flex items-center gap-1.5 text-xs font-bold text-indigo-700 cursor-pointer select-none"><input type="checkbox" class="w-4 h-4 accent-indigo-600" onchange="setBillSigned(this.checked)"> <i class="fa-solid fa-signature"></i> Signed</label>
         <button onclick="bulkDownloadBills('zip')" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm transition"><i class="fa-solid fa-file-zipper mr-1"></i> Download as ZIP</button>
         <button onclick="bulkDownloadBills('separate')" class="bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-300 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm transition"><i class="fa-solid fa-file-pdf mr-1"></i> Download Separate PDFs</button>
         <button onclick="clearBillSelection()" class="text-slate-500 hover:text-slate-800 text-xs font-bold ml-auto">Clear</button>
@@ -2616,6 +2617,24 @@
                     </div>
                     <button id="settingsFirmQrRemoveBtn" onclick="removeFirmQr()" class="hidden text-red-500 hover:text-red-700 p-2"><i class="fa-solid fa-trash"></i></button>
                 </div>
+            </div>
+            <div>
+                <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Signature (for Signed Print)</label>
+                <div class="flex items-center gap-4">
+                    <div id="settingsFirmSignPreviewContainer" class="hidden w-24 h-16 rounded-lg border border-slate-200 flex items-center justify-center overflow-hidden bg-slate-50 shrink-0">
+                        <img id="settingsFirmSignPreview" src="" class="max-w-full max-h-full object-contain">
+                    </div>
+                    <div class="flex-1">
+                        <input type="file" id="settingsFirmSignInput" accept="image/*" class="w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 transition" onchange="handleSignUpload(event)">
+                        <input type="hidden" id="settingsFirmSignBase64">
+                        <p class="text-[10px] text-slate-400 mt-1">Sign in dark ink on white paper and upload a photo/scan. The white background is removed automatically.</p>
+                    </div>
+                    <button id="settingsFirmSignRemoveBtn" onclick="removeFirmSign()" class="hidden text-red-500 hover:text-red-700 p-2"><i class="fa-solid fa-trash"></i></button>
+                </div>
+            </div>
+            <div>
+                <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Seal City (bottom text of seal)</label>
+                <input type="text" id="settingsFirmSealCity" placeholder="BHOPAL" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500">
             </div>
             <div>
                 <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">GSTIN</label>

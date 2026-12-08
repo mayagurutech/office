@@ -820,6 +820,76 @@
         }, 800);
     }
 
+    // ---------- Signed print (signature + firm seal) ----------
+    window.billSigned = false;
+    window.currentBillSignInfo = null;
+
+    const escXml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+
+    // Builds a round rubber-stamp style seal as inline SVG.
+    window.buildFirmSealSvg = function(firmName, city) {
+        const ink = '#1e3a8a';
+        const name = String(firmName || '').toUpperCase().trim();
+        const bottom = String(city || '').toUpperCase().trim();
+        // Shrink letters for long names so they fit the top arc
+        const topSize = name.length > 26 ? 9 : name.length > 20 ? 10.5 : 12;
+        const uid = 'seal' + Math.random().toString(36).slice(2, 8);
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="100%" height="100%">
+  <defs>
+    <path id="${uid}t" d="M 26,80 A 54,54 0 1 1 134,80"/>
+    <path id="${uid}b" d="M 30,80 A 50,50 0 0 0 130,80"/>
+  </defs>
+  <g fill="none" stroke="${ink}">
+    <circle cx="80" cy="80" r="76" stroke-width="3.5"/>
+    <circle cx="80" cy="80" r="70" stroke-width="1"/>
+    <circle cx="80" cy="80" r="38" stroke-width="1.6"/>
+    <circle cx="80" cy="80" r="34" stroke-width="0.8" stroke-dasharray="2 2"/>
+  </g>
+  <g fill="${ink}" font-family="Arial, Helvetica, sans-serif" font-weight="700">
+    <text font-size="${topSize}" letter-spacing="1.2" text-anchor="middle"><textPath href="#${uid}t" startOffset="50%">${escXml(name)}</textPath></text>
+    <text font-size="11" letter-spacing="2.5" text-anchor="middle"><textPath href="#${uid}b" startOffset="50%">${escXml(bottom)}</textPath></text>
+    <text x="17" y="84" font-size="11" text-anchor="middle">★</text>
+    <text x="143" y="84" font-size="11" text-anchor="middle">★</text>
+    <text x="80" y="76" font-size="9.5" letter-spacing="0.6" text-anchor="middle">AUTHORISED</text>
+    <text x="80" y="89" font-size="9.5" letter-spacing="0.6" text-anchor="middle">SIGNATORY</text>
+    <line x1="56" y1="80" x2="104" y2="80" stroke="${ink}" stroke-width="0.8"/>
+  </g>
+</svg>`;
+    }
+
+    window.applyBillSignedState = function() {
+        const info = window.currentBillSignInfo || {};
+        const on = !!window.billSigned && !info.cancelled;
+        const seal = document.getElementById('inv-prev-seal');
+        const sign = document.getElementById('inv-prev-sign');
+        const forEl = document.getElementById('inv-prev-sign-for');
+        const note = document.getElementById('inv-prev-unsigned-note');
+        const toggle = document.getElementById('inv-prev-signed-toggle');
+        if (toggle) toggle.checked = !!window.billSigned;
+        if (!seal) return;
+        if (on) {
+            seal.innerHTML = window.buildFirmSealSvg(info.firmName, info.city);
+            seal.classList.remove('hidden');
+            if (info.signature) { sign.src = info.signature; sign.classList.remove('hidden'); }
+            else { sign.src = ''; sign.classList.add('hidden'); }
+            forEl.innerText = 'For ' + (info.firmName || '');
+            forEl.classList.remove('hidden');
+            note.classList.add('hidden');
+        } else {
+            seal.innerHTML = ''; seal.classList.add('hidden');
+            sign.src = ''; sign.classList.add('hidden');
+            forEl.classList.add('hidden');
+            note.classList.remove('hidden');
+        }
+    }
+
+    window.setBillSigned = function(on) {
+        window.billSigned = !!on;
+        const info = window.currentBillSignInfo;
+        if (on && info && !info.signature) showToast('No signature uploaded for this firm yet — add it in Firm Settings. Printing seal only.');
+        window.applyBillSignedState();
+    }
+
     window.numberToWords = function(num) {
         num = Math.round(num);
         if (num === 0) return 'Zero';
@@ -873,6 +943,8 @@
         let logo = '';
         let qr = '';
         let udyam = '';
+        let signature = '';
+        let sealCity = '';
 
         if (inv.billing_firms && inv.billing_firms.gstin && inv.billing_firms.gstin.trim() !== '') {
             gst = inv.billing_firms.gstin;
@@ -888,6 +960,8 @@
                 if (json.logo) logo = json.logo;
                 if (json.qr) qr = json.qr;
                 if (json.udyam) udyam = json.udyam;
+                if (json.signature) signature = json.signature;
+                if (json.seal_city) sealCity = json.seal_city;
             } catch (e) {
                 // Not JSON, use as plain GST
             }
@@ -1037,6 +1111,18 @@
 
         document.getElementById('inv-prev-client').innerText = inv.clients?.display_name || 'Unknown Client';
         document.getElementById('inv-prev-service').innerText = inv.service_name;
+
+        if (!sealCity) {
+            // Derive city from the address, e.g. "...<br>Bhopal - 462023" -> BHOPAL
+            const lines = address.split(/<br\s*\/?>|,/i).map(s => s.trim()).filter(Boolean);
+            const last = lines.reverse().find(l => /[A-Za-z]{3,}/.test(l)) || '';
+            sealCity = (last.replace(/[-–]?\s*\d{6}.*$/, '').trim()) || 'BHOPAL';
+        }
+        window.currentBillSignInfo = {
+            firmName: inv.billing_firms?.firm_name || 'Multifruit Services',
+            signature, city: sealCity, cancelled: inv.status === 'Cancelled'
+        };
+        window.applyBillSignedState();
 
         document.getElementById('invoicePreviewModal').classList.remove('hidden');
     }

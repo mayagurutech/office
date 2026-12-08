@@ -41,7 +41,10 @@
         
         <div class="sticky top-0 bg-slate-800 text-white px-6 py-4 flex justify-between items-center z-20 no-print">
             <h3 class="font-bold"><i class="fa-solid fa-file-invoice mr-2"></i> Invoice Preview</h3>
-            <div class="flex gap-3">
+            <div class="flex gap-3 items-center">
+                <label id="inv-prev-signed-wrap" class="flex items-center gap-2 text-sm font-bold bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-lg cursor-pointer select-none" title="Add signature and firm seal to the bill">
+                    <input type="checkbox" id="inv-prev-signed-toggle" class="w-4 h-4 accent-emerald-500" onchange="setBillSigned(this.checked)"> <i class="fa-solid fa-signature"></i> Signed
+                </label>
                 <button onclick="printInvoice()" id="inv-prev-print-btn" class="bg-white text-slate-800 px-4 py-2 rounded-lg text-sm font-bold shadow-sm hover:bg-slate-100 transition flex items-center gap-2"><i class="fa-solid fa-file-pdf"></i> Download PDF</button>
                 <button onclick="closeInvoicePreview()" class="text-slate-300 hover:text-white bg-slate-700 hover:bg-slate-600 rounded-lg px-4 py-2 text-sm font-bold transition">Close</button>
             </div>
@@ -149,10 +152,14 @@
 
             <div class="flex justify-between items-end border-t-2 border-gray-100 pt-8 mt-auto relative z-0">
                 <div class="text-xs text-gray-500 space-y-1.5 font-medium">
-                    <p class="mt-4 text-indigo-600 font-bold bg-indigo-50 inline-block px-2 py-1 rounded"><i class="fa-solid fa-desktop mr-1"></i> Computer generated Invoice. No signature needed.</p>
+                    <p id="inv-prev-unsigned-note" class="mt-4 text-indigo-600 font-bold bg-indigo-50 inline-block px-2 py-1 rounded"><i class="fa-solid fa-desktop mr-1"></i> Computer generated Invoice. No signature needed.</p>
                 </div>
-                <div class="text-center pb-2">
-                    <div class="h-16"></div> 
+                <div class="text-center pb-2 relative">
+                    <p id="inv-prev-sign-for" class="hidden text-xs font-bold text-gray-600 mb-1 text-right pr-2"></p>
+                    <div id="inv-prev-sign-area" class="relative" style="height:92px;">
+                        <div id="inv-prev-seal" class="hidden absolute" style="width:118px;height:118px;left:-80px;top:-4px;transform:rotate(-12deg);opacity:0.88;"></div>
+                        <img id="inv-prev-sign" src="" class="hidden absolute object-contain" style="width:175px;height:76px;right:6px;bottom:4px;object-position:right bottom;">
+                    </div>
                     <p class="text-sm font-bold text-gray-800 border-t-2 border-gray-300 pt-2 px-6 uppercase tracking-widest">Authorised Signatory</p>
                 </div>
             </div>
