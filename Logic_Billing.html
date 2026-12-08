@@ -829,10 +829,11 @@
     // Builds a round rubber-stamp style seal as inline SVG.
     window.buildFirmSealSvg = function(firmName, city) {
         const ink = '#1e3a8a';
-        const name = String(firmName || '').toUpperCase().trim();
+        const name = String(firmName || '').toUpperCase().trim()
+            .replace(/\bPRIVATE\b/g, 'PVT.').replace(/\bLIMITED\b/g, 'LTD.').replace(/\s+/g, ' ');
         const bottom = String(city || '').toUpperCase().trim();
-        // Shrink letters for long names so they fit the top arc
-        const topSize = name.length > 26 ? 9 : name.length > 20 ? 10.5 : 12;
+        // Shrink letters so the name always fits the top arc (~170px long)
+        const topSize = Math.max(6.5, Math.min(12, 170 / (name.length * 0.78)));
         const uid = 'seal' + Math.random().toString(36).slice(2, 8);
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="100%" height="100%">
   <defs>
@@ -846,7 +847,7 @@
     <circle cx="80" cy="80" r="34" stroke-width="0.8" stroke-dasharray="2 2"/>
   </g>
   <g fill="${ink}" font-family="Arial, Helvetica, sans-serif" font-weight="700">
-    <text font-size="${topSize}" letter-spacing="1.2" text-anchor="middle"><textPath href="#${uid}t" startOffset="50%">${escXml(name)}</textPath></text>
+    <text font-size="${topSize}" letter-spacing="0.8" text-anchor="middle"><textPath href="#${uid}t" startOffset="50%">${escXml(name)}</textPath></text>
     <text font-size="11" letter-spacing="2.5" text-anchor="middle"><textPath href="#${uid}b" startOffset="50%">${escXml(bottom)}</textPath></text>
     <text x="17" y="84" font-size="11" text-anchor="middle">★</text>
     <text x="143" y="84" font-size="11" text-anchor="middle">★</text>
