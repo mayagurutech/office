@@ -1452,6 +1452,43 @@
         reader.readAsDataURL(file);
     }
 
+    window.setFirmSealLogo = function(dataUrl) {
+        document.getElementById('settingsFirmSealLogoBase64').value = dataUrl;
+        document.getElementById('settingsFirmSealLogoPreview').src = dataUrl;
+        document.getElementById('settingsFirmSealLogoPreviewContainer').classList.remove('hidden');
+        document.getElementById('settingsFirmSealLogoRemoveBtn').classList.remove('hidden');
+    }
+    window.removeFirmSealLogo = function() {
+        document.getElementById('settingsFirmSealLogoInput').value = '';
+        document.getElementById('settingsFirmSealLogoBase64').value = '';
+        document.getElementById('settingsFirmSealLogoPreview').src = '';
+        document.getElementById('settingsFirmSealLogoPreviewContainer').classList.add('hidden');
+        document.getElementById('settingsFirmSealLogoRemoveBtn').classList.add('hidden');
+    }
+    // Seal logo: keep it small, recolour it in the seal ink later via the seal colour choice
+    window.handleSealLogoUpload = function(event) {
+        const file = event.target.files[0];
+        if (!file) return window.removeFirmSealLogo();
+        const reader = new FileReader();
+        reader.onload = e => {
+            const img = new Image();
+            img.onload = () => {
+                const sc = Math.min(1, 240 / img.width, 240 / img.height);
+                const c = document.createElement('canvas');
+                c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+                const ctx = c.getContext('2d');
+                ctx.drawImage(img, 0, 0, c.width, c.height);
+                // drop white background so the seal ring shows through
+                const d = ctx.getImageData(0, 0, c.width, c.height), p = d.data;
+                for (let i = 0; i < p.length; i += 4) if (p[i] > 235 && p[i + 1] > 235 && p[i + 2] > 235) p[i + 3] = 0;
+                ctx.putImageData(d, 0, 0);
+                window.setFirmSealLogo(c.toDataURL('image/png'));
+            };
+            img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+    }
+
     window.handleQrUpload = function(event) {
         const file = event.target.files[0];
         if (!file) return window.removeFirmQr();
@@ -1514,11 +1551,19 @@
         let udyam = '';
         let signature = '';
         let sealCity = '';
+        let sealType = '';
+        let frn = '';
+        let sealColor = '';
+        let sealLogo = '';
 
         try {
             const json = JSON.parse(firm.gstin);
             signature = json.signature || '';
             sealCity = json.seal_city || '';
+            sealType = json.seal_type || '';
+            frn = json.frn || '';
+            sealColor = json.seal_color || '';
+            sealLogo = json.seal_logo || '';
             gst = json.gst || '';
             address = json.address || '';
             notes = json.notes || '';
@@ -1571,6 +1616,10 @@
 
         if (signature) window.setFirmSign(signature); else window.removeFirmSign();
         document.getElementById('settingsFirmSealCity').value = sealCity;
+        document.getElementById('settingsFirmSealType').value = sealType || 'company';
+        document.getElementById('settingsFirmFrn').value = frn;
+        document.getElementById('settingsFirmSealColor').value = sealColor || 'blue';
+        if (sealLogo) window.setFirmSealLogo(sealLogo); else window.removeFirmSealLogo();
 
         document.getElementById('firmSettingsModal').classList.remove('hidden');
     }
@@ -1612,7 +1661,11 @@
             logo: logo,
             qr: qr,
             signature: document.getElementById('settingsFirmSignBase64').value,
-            seal_city: document.getElementById('settingsFirmSealCity').value.trim()
+            seal_city: document.getElementById('settingsFirmSealCity').value.trim(),
+            seal_type: document.getElementById('settingsFirmSealType').value,
+            frn: document.getElementById('settingsFirmFrn').value.trim(),
+            seal_color: document.getElementById('settingsFirmSealColor').value,
+            seal_logo: document.getElementById('settingsFirmSealLogoBase64').value
         };
 
         const jsonStr = JSON.stringify(settings);

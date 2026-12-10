@@ -2636,6 +2636,39 @@
                 <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Seal City (bottom text of seal)</label>
                 <input type="text" id="settingsFirmSealCity" placeholder="BHOPAL" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500">
             </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Seal Style</label>
+                    <select id="settingsFirmSealType" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+                        <option value="company">Company / Firm</option>
+                        <option value="ca">Chartered Accountants</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">FRN (CA seal, optional)</label>
+                    <input type="text" id="settingsFirmFrn" placeholder="e.g. 012345C" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Seal Colour</label>
+                    <select id="settingsFirmSealColor" class="w-full rounded-lg border border-slate-300 p-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+                        <option value="blue">Blue</option>
+                        <option value="green">Green</option>
+                        <option value="red">Red</option>
+                        <option value="violet">Violet</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Seal Logo (CA seal centre)</label>
+                    <div class="flex items-center gap-2">
+                        <div id="settingsFirmSealLogoPreviewContainer" class="hidden w-10 h-10 rounded border border-slate-200 flex items-center justify-center overflow-hidden bg-slate-50 shrink-0"><img id="settingsFirmSealLogoPreview" src="" class="max-w-full max-h-full object-contain"></div>
+                        <input type="file" id="settingsFirmSealLogoInput" accept="image/*" class="w-full text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-2 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700" onchange="handleSealLogoUpload(event)">
+                        <input type="hidden" id="settingsFirmSealLogoBase64">
+                        <button id="settingsFirmSealLogoRemoveBtn" onclick="removeFirmSealLogo()" class="hidden text-red-500 hover:text-red-700 p-1"><i class="fa-solid fa-trash"></i></button>
+                    </div>
+                </div>
+            </div>
             <div>
                 <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">GSTIN</label>
                 <div class="flex items-center gap-3">

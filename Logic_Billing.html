@@ -827,18 +827,26 @@
     const escXml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 
     // Builds a round rubber-stamp style seal as inline SVG.
-    window.buildFirmSealSvg = function(firmName, city) {
-        const ink = '#1e3a8a';
+    window.buildFirmSealSvg = function(firmName, city, opts) {
+        opts = opts || {};
+        const isCA = opts.type === 'ca';
+        const SEAL_INKS = { blue: '#1e3a8a', green: '#0f7a3a', red: '#b91c1c', violet: '#5b21b6' };
+        const ink = SEAL_INKS[opts.color] || SEAL_INKS.blue;
         const name = String(firmName || '').toUpperCase().trim()
             .replace(/\bPRIVATE\b/g, 'PVT.').replace(/\bLIMITED\b/g, 'LTD.').replace(/\s+/g, ' ');
-        const bottom = String(city || '').toUpperCase().trim();
+        const cityTxt = String(city || '').toUpperCase().trim();
+        // CA firms: 'CHARTERED ACCOUNTANTS' on the bottom arc, city (and FRN) in the centre
+        const bottom = isCA ? 'CHARTERED ACCOUNTANTS' : cityTxt;
+        const frn = String(opts.frn || '').toUpperCase().trim();
         // Big letters, same seal size: the name runs on a wide 220-degree arc (~219px long)
-        const topSize = Math.max(8, Math.min(15, 219 / (name.length * 0.7)));
-        const botSize = Math.max(9, Math.min(14, 90 / (bottom.length * 0.75 || 1)));
+        // CA seals share the ring with a long bottom line, so the name gets a half circle
+        const topArc = isCA ? 179 : 219;
+        const topSize = Math.max(7.5, Math.min(15, topArc / (name.length * 0.7)));
+        const botSize = isCA ? 9.5 : Math.max(9, Math.min(14, 90 / (bottom.length * 0.75 || 1)));
         const uid = 'seal' + Math.random().toString(36).slice(2, 8);
         return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="100%" height="100%">
   <defs>
-    <path id="${uid}t" d="M 26.4,99.5 A 57,57 0 1 1 133.6,99.5"/>
+    <path id="${uid}t" d="${isCA ? 'M 23,80 A 57,57 0 1 1 137,80' : 'M 26.4,99.5 A 57,57 0 1 1 133.6,99.5'}"/>
     <path id="${uid}b" d="M 13,80 A 67,67 0 0 0 147,80"/>
   </defs>
   <g fill="none" stroke="${ink}">
@@ -849,12 +857,18 @@
   </g>
   <g fill="${ink}" font-family="Arial, Helvetica, sans-serif" font-weight="700">
     <text font-size="${topSize.toFixed(1)}" letter-spacing="0.3" text-anchor="middle"><textPath href="#${uid}t" startOffset="50%">${escXml(name)}</textPath></text>
-    <text font-size="${botSize.toFixed(1)}" letter-spacing="2" text-anchor="middle"><textPath href="#${uid}b" startOffset="50%">${escXml(bottom)}</textPath></text>
-    <text x="34" y="124" font-size="10" text-anchor="middle">★</text>
-    <text x="126" y="124" font-size="10" text-anchor="middle">★</text>
-    <text x="80" y="76" font-size="10.5" letter-spacing="0.2" text-anchor="middle">AUTHORISED</text>
+    <text font-size="${botSize.toFixed(1)}" letter-spacing="${isCA ? 0.5 : 2}" text-anchor="middle"><textPath href="#${uid}b" startOffset="50%">${escXml(bottom)}</textPath></text>
+    ${isCA ? `<text x="12.5" y="84" font-size="8" text-anchor="middle">★</text>
+    <text x="147.5" y="84" font-size="8" text-anchor="middle">★</text>` : `<text x="34" y="124" font-size="10" text-anchor="middle">★</text>
+    <text x="126" y="124" font-size="10" text-anchor="middle">★</text>`}
+    ${isCA ? (opts.logo
+        ? `<image href="${opts.logo}" x="54" y="${frn ? 50 : 52}" width="52" height="${frn ? 30 : 34}" preserveAspectRatio="xMidYMid meet"/>
+    <text x="80" y="${frn ? 92 : 100}" font-size="9" letter-spacing="1" text-anchor="middle">${escXml(cityTxt)}</text>`
+        : `<text x="80" y="${frn ? 80 : 84}" font-size="24" font-family="Georgia, 'Times New Roman', serif" text-anchor="middle">CA</text>
+    <text x="80" y="${frn ? 92 : 100}" font-size="9" letter-spacing="1" text-anchor="middle">${escXml(cityTxt)}</text>`) + `
+    ${frn ? `<text x="80" y="104" font-size="7" letter-spacing="0.3" text-anchor="middle">FRN ${escXml(frn)}</text>` : ''}` : `<text x="80" y="76" font-size="10.5" letter-spacing="0.2" text-anchor="middle">AUTHORISED</text>
     <text x="80" y="91" font-size="10.5" letter-spacing="0.2" text-anchor="middle">SIGNATORY</text>
-    <line x1="48" y1="80.5" x2="112" y2="80.5" stroke="${ink}" stroke-width="0.8"/>
+    <line x1="48" y1="80.5" x2="112" y2="80.5" stroke="${ink}" stroke-width="0.8"/>`}
   </g>
 </svg>`;
     }
@@ -870,7 +884,7 @@
         if (toggle) toggle.checked = !!window.billSigned;
         if (!seal) return;
         if (on) {
-            seal.innerHTML = window.buildFirmSealSvg(info.firmName, info.city);
+            seal.innerHTML = window.buildFirmSealSvg(info.firmName, info.city, { type: info.sealType, frn: info.frn, color: info.sealColor, logo: info.sealLogo });
             seal.classList.remove('hidden');
             if (info.signature) { sign.src = info.signature; sign.classList.remove('hidden'); }
             else { sign.src = ''; sign.classList.add('hidden'); }
@@ -947,6 +961,10 @@
         let udyam = '';
         let signature = '';
         let sealCity = '';
+        let sealType = '';
+        let frn = '';
+        let sealColor = '';
+        let sealLogo = '';
 
         if (inv.billing_firms && inv.billing_firms.gstin && inv.billing_firms.gstin.trim() !== '') {
             gst = inv.billing_firms.gstin;
@@ -964,6 +982,10 @@
                 if (json.udyam) udyam = json.udyam;
                 if (json.signature) signature = json.signature;
                 if (json.seal_city) sealCity = json.seal_city;
+                if (json.seal_type) sealType = json.seal_type;
+                if (json.frn) frn = json.frn;
+                if (json.seal_color) sealColor = json.seal_color;
+                if (json.seal_logo) sealLogo = json.seal_logo;
             } catch (e) {
                 // Not JSON, use as plain GST
             }
@@ -1122,7 +1144,7 @@
         }
         window.currentBillSignInfo = {
             firmName: inv.billing_firms?.firm_name || 'Multifruit Services',
-            signature, city: sealCity, cancelled: inv.status === 'Cancelled'
+            signature, city: sealCity, sealType, frn, sealColor, sealLogo, cancelled: inv.status === 'Cancelled'
         };
         window.applyBillSignedState();
 
