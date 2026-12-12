@@ -7,7 +7,7 @@
     <meta name="description" content="Office OS — Your firm's all-in-one management platform for clients, tasks, compliance, and billing.">
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
@@ -110,6 +110,411 @@
             box-shadow: 0 0 0 4px rgba(99,102,241,0.1);
         }
         .login-input::placeholder { color: #94a3b8; }
+        /* =========================================================
+           THEME: Indigo-Violet "fresh" layer — colours and polish only.
+           Pure CSS on top of the Tailwind classes; no markup or logic depends on it.
+           Delete this block to get the old look back.
+           ========================================================= */
+        :root {
+            --os-ink: #1e1b4b;
+            --os-accent: #6366f1;
+            --os-accent-2: #8b5cf6;
+            --os-pink: #ec4899;
+        }
+
+        /* App background: soft lavender wash instead of flat white/grey */
+        body, #dashboard-screen > main {
+            background:
+                radial-gradient(1200px 500px at 100% -10%, rgba(139,92,246,0.10), transparent 60%),
+                radial-gradient(900px 500px at -10% 110%, rgba(236,72,153,0.07), transparent 60%),
+                #f6f5ff !important;
+        }
+
+        /* Sidebar: deep indigo → violet gradient instead of the black bar */
+        #app-sidebar {
+            background: linear-gradient(165deg, #1e1b4b 0%, #312e81 45%, #4c1d95 100%) !important;
+            box-shadow: 6px 0 30px -10px rgba(76,29,149,0.45);
+        }
+        #app-sidebar nav p { color: rgba(196,181,253,0.55) !important; }
+        #app-sidebar .app-nav-btn { color: #c7d2fe !important; }
+        #app-sidebar .app-nav-btn .nav-icon { color: #a5b4fc !important; }
+        #app-sidebar .app-nav-btn:hover { background: rgba(255,255,255,0.09) !important; color: #fff !important; transform: translateX(2px); }
+        .app-nav-btn.active-nav {
+            background: linear-gradient(90deg, rgba(255,255,255,0.20), rgba(255,255,255,0.06)) !important;
+            color: #ffffff !important;
+            box-shadow: inset 3px 0 0 #f0abfc, 0 6px 18px -8px rgba(0,0,0,0.45);
+        }
+        .app-nav-btn.active-nav .nav-icon { color: #f0abfc !important; }
+        #app-sidebar nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); }
+
+        /* Top header: frosted glass with a thin gradient underline */
+        #dashboard-screen header {
+            background: rgba(255,255,255,0.75) !important;
+            backdrop-filter: blur(10px);
+            border-bottom: 1px solid transparent !important;
+            border-image: linear-gradient(90deg, var(--os-accent), var(--os-accent-2), var(--os-pink)) 1;
+        }
+
+        /* Cards and panels: subtle colour-tinted shadow, gentle lift on hover */
+        #dashboard-screen main .bg-white.rounded-2xl,
+        #dashboard-screen main .bg-white.rounded-xl {
+            border-color: #ece9fe !important;
+            box-shadow: 0 1px 2px rgba(30,27,75,0.04), 0 8px 24px -12px rgba(99,102,241,0.18);
+            transition: box-shadow .2s ease, transform .2s ease;
+        }
+
+        /* Primary buttons: indigo → violet gradient */
+        #dashboard-screen .bg-indigo-600,
+        #login-screen .bg-slate-900 {
+            background-image: linear-gradient(135deg, var(--os-accent), var(--os-accent-2)) !important;
+            box-shadow: 0 8px 20px -8px rgba(99,102,241,0.65) !important;
+        }
+        #dashboard-screen .bg-indigo-600:hover { filter: brightness(1.07); }
+        #dashboard-screen .bg-blue-600 {
+            background-image: linear-gradient(135deg, #3b82f6, var(--os-accent)) !important;
+        }
+
+        /* Table headers: soft lavender band */
+        #dashboard-screen main thead tr,
+        #dashboard-screen main thead th {
+            background-color: #f1efff !important;
+            color: #4338ca;
+        }
+        #dashboard-screen main tbody tr:hover { background-color: #faf8ff; }
+
+        /* Inputs: violet focus glow */
+        #dashboard-screen input:focus,
+        #dashboard-screen select:focus,
+        #dashboard-screen textarea:focus {
+            border-color: #a78bfa !important;
+            box-shadow: 0 0 0 3px rgba(167,139,250,0.25) !important;
+        }
+
+        /* Page scrollbar tinted */
+        .os-scroll::-webkit-scrollbar-thumb { background: #ddd6fe; }
+        .os-scroll::-webkit-scrollbar-thumb:hover { background: #c4b5fd; }
+
+        /* =========================================================
+           LOOK & FEEL layer — shapes, type, depth and motion.
+           CSS only, matched to the existing markup; no ids, handlers or data touched.
+           ========================================================= */
+
+        /* Type: rounded geometric face for headings and numbers */
+        h1, h2, h3, #app-sidebar > div span,
+        [id^="view-"] [id$="-count"] {
+            font-family: 'Plus Jakarta Sans', 'Inter', sans-serif !important;
+            letter-spacing: -0.02em;
+        }
+
+        /* Views slide in softly when opened */
+        @keyframes osFadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+        @keyframes osPop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+        [id^="view-"]:not(.hidden) { animation: osFadeUp .35s cubic-bezier(.2,.7,.2,1); background: transparent !important; }
+
+        /* --- Sub-navigation tabs → pill segmented control --- */
+        [id^="view-"] > div.border-b:first-child {
+            border: 1px solid #e9e5ff !important;
+            background: rgba(255,255,255,0.7);
+            backdrop-filter: blur(8px);
+            border-radius: 999px;
+            padding: 5px;
+            width: fit-content !important;
+            max-width: 100%;
+            overflow-x: auto;
+            gap: 4px !important;
+            box-shadow: 0 6px 20px -12px rgba(79,70,229,.35);
+        }
+        [id^="view-"] > div.border-b:first-child > button {
+            border: 0 !important;
+            border-radius: 999px;
+            padding: 8px 18px !important;
+            margin: 0 !important;
+            white-space: nowrap;
+        }
+        [id^="view-"] > div.border-b:first-child > button.border-indigo-600 {
+            background: linear-gradient(135deg, #6366f1, #8b5cf6);
+            color: #fff !important;
+            box-shadow: 0 8px 18px -8px rgba(99,102,241,.8);
+        }
+        [id^="view-"] > div.border-b:first-child > button:not(.border-indigo-600):hover { background: #f1efff; }
+
+        /* --- Page header → hero banner --- */
+        [id^="view-"] > div:has(> div > div > h2) {
+            position: relative;
+            overflow: hidden;
+            padding: 22px 24px;
+            border-radius: 24px;
+            background:
+                radial-gradient(420px 180px at 0% 0%, rgba(99,102,241,.16), transparent 70%),
+                radial-gradient(380px 200px at 100% 100%, rgba(236,72,153,.12), transparent 70%),
+                rgba(255,255,255,.82);
+            border: 1px solid #ebe7ff;
+            box-shadow: 0 18px 40px -24px rgba(76,29,149,.35);
+        }
+        [id^="view-"] > div:has(> div > div > h2) h2 {
+            background: linear-gradient(90deg, #1e1b4b, #4f46e5 55%, #a21caf);
+            -webkit-background-clip: text; background-clip: text;
+            color: transparent !important;
+            font-size: 1.75rem !important;
+            white-space: nowrap;
+        }
+        [id^="view-"] > div:has(> div > div > h2) > div:first-child > div:first-child[class*="bg-gradient"] {
+            width: 3.25rem !important; height: 3.25rem !important;
+            border-radius: 18px !important;
+            box-shadow: 0 12px 24px -10px rgba(99,102,241,.8), inset 0 1px 0 rgba(255,255,255,.35) !important;
+            transform: rotate(-6deg);
+        }
+
+        /* --- Stat cards: accent strip, gradient icon badge, lift on hover --- */
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl {
+            position: relative; overflow: hidden;
+            border-radius: 20px !important;
+            padding: 18px 18px 18px 20px !important;
+            animation: osPop .45s cubic-bezier(.2,.7,.2,1) both;
+        }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:nth-child(2) { animation-delay: .05s; }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:nth-child(3) { animation-delay: .10s; }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:nth-child(4) { animation-delay: .15s; }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl::before {
+            content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+            background: linear-gradient(180deg, #6366f1, #8b5cf6);
+        }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl::after {
+            content: ""; position: absolute; right: -30px; top: -30px; width: 110px; height: 110px; border-radius: 50%;
+            background: radial-gradient(circle, rgba(139,92,246,.12), transparent 70%);
+        }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:hover { transform: translateY(-3px); box-shadow: 0 18px 32px -16px rgba(79,70,229,.45) !important; }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl > div:first-child[class*="w-10"] {
+            width: 2.9rem !important; height: 2.9rem !important; border-radius: 14px !important;
+            color: #fff !important; box-shadow: 0 10px 18px -10px currentColor;
+            background: linear-gradient(135deg, #6366f1, #8b5cf6) !important;
+        }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:has(.bg-amber-50)::before,
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl > .bg-amber-50 { background: linear-gradient(135deg, #f59e0b, #f97316) !important; }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:has(.bg-rose-50)::before,
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl > .bg-rose-50 { background: linear-gradient(135deg, #f43f5e, #ec4899) !important; }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:has(.bg-emerald-50)::before,
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl > .bg-emerald-50,
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:has(.bg-green-50)::before,
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl > .bg-green-50 { background: linear-gradient(135deg, #10b981, #14b8a6) !important; }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:has(.bg-blue-50)::before,
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl > .bg-blue-50,
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:has(.bg-sky-50)::before,
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl > .bg-sky-50 { background: linear-gradient(135deg, #3b82f6, #06b6d4) !important; }
+        [id^="view-"] [id$="-count"] { font-size: 1.6rem !important; line-height: 1.1; }
+
+        /* --- Tables: floating rounded sheet, sticky header, airy rows --- */
+        [id^="view-"] div:has(> table) {
+            border-radius: 20px;
+        }
+        [id^="view-"] table thead th {
+            position: sticky; top: 0; z-index: 2;
+            text-transform: uppercase; letter-spacing: .06em; font-size: 10.5px;
+            border-bottom: 1px solid #e4dfff !important;
+        }
+        [id^="view-"] table tbody tr { transition: background-color .15s ease, box-shadow .15s ease; }
+        [id^="view-"] table tbody tr:nth-child(even) { background-color: #fcfbff; }
+        [id^="view-"] table tbody tr:hover { background-color: #f4f1ff !important; box-shadow: inset 3px 0 0 #8b5cf6; }
+
+        /* --- Controls: softer, taller, consistent --- */
+        [id^="view-"] select, [id^="view-"] input[type="text"], [id^="view-"] input[type="search"] {
+            border-radius: 14px !important;
+            transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+        }
+        [id^="view-"] button { transition: transform .12s ease, box-shadow .2s ease, background-color .2s ease, color .2s ease; }
+        [id^="view-"] button:active { transform: scale(.97); }
+        #headerSearchInput { border-radius: 999px !important; background: #f4f2ff !important; border-color: #e7e3ff !important; }
+
+        /* --- Sidebar: floating pills, glowing logo --- */
+        #app-sidebar > div:first-child > div:first-child {
+            box-shadow: 0 0 0 4px rgba(255,255,255,.08), 0 10px 24px -8px rgba(236,72,153,.7) !important;
+            background: linear-gradient(135deg, #818cf8, #ec4899) !important;
+        }
+        #app-sidebar .app-nav-btn { border-radius: 12px !important; margin: 1px 0; }
+        #app-sidebar::after {
+            content: ""; position: absolute; inset: auto -60px -60px auto; width: 200px; height: 200px; border-radius: 50%;
+            background: radial-gradient(circle, rgba(236,72,153,.35), transparent 70%); pointer-events: none;
+        }
+
+        /* --- Drawers & modals: rounded sheets on a blurred backdrop --- */
+        .fixed.inset-0[class*="bg-gray-900"], .fixed.inset-0[class*="bg-slate-900"], .fixed.inset-0[class*="bg-black"] {
+            backdrop-filter: blur(6px);
+        }
+        .fixed.inset-0 > .bg-white.max-w-md.h-full { border-radius: 24px 0 0 24px; overflow: hidden; }
+        .fixed.inset-0 > .bg-white.max-w-md.h-full > div:first-child.bg-indigo-600 {
+            background: linear-gradient(135deg, #4f46e5, #7c3aed 60%, #c026d3) !important;
+        }
+        .fixed.inset-0 > .bg-white.rounded-2xl, .fixed.inset-0 > .bg-white.rounded-xl,
+        .fixed.inset-0 > div > .bg-white.rounded-2xl {
+            border-radius: 24px !important;
+            animation: osPop .25s cubic-bezier(.2,.7,.2,1);
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+        }
+        @media print {
+            [id^="view-"] > div:has(> div > div > h2) { background: #fff !important; box-shadow: none !important; }
+            [id^="view-"] > div:has(> div > div > h2)::before { display: none; }
+            [id^="view-"] > div:has(> div > div > h2) h2 { color: #000 !important; background: none !important; }
+        }
+
+        /* =========================================================
+           BOLD layer — "aurora glass": moving colour mesh, frosted glass panels,
+           neon gradient edges, shine and glow on hover. CSS only.
+           ========================================================= */
+        @property --os-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+        @keyframes osSpin { to { --os-angle: 360deg; } }
+        @keyframes osAurora {
+            0%   { background-position: 0% 0%, 100% 0%, 50% 100%, 0 0; }
+            50%  { background-position: 30% 20%, 70% 30%, 40% 70%, 0 0; }
+            100% { background-position: 0% 0%, 100% 0%, 50% 100%, 0 0; }
+        }
+        @keyframes osShine { from { transform: translateX(-120%) skewX(-20deg); } to { transform: translateX(220%) skewX(-20deg); } }
+        @keyframes osPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(236,72,153,.55); } 50% { box-shadow: 0 0 0 8px rgba(236,72,153,0); } }
+        @keyframes osFloat { 0%,100% { transform: rotate(-6deg) translateY(0); } 50% { transform: rotate(-2deg) translateY(-4px); } }
+
+        /* Living aurora background behind every page */
+        #dashboard-screen > main {
+            background:
+                radial-gradient(40% 50% at 15% 10%, rgba(99,102,241,.32), transparent 70%),
+                radial-gradient(35% 45% at 90% 15%, rgba(236,72,153,.26), transparent 70%),
+                radial-gradient(45% 50% at 60% 100%, rgba(34,211,238,.22), transparent 70%),
+                #f5f3ff !important;
+            background-size: 140% 140%, 140% 140%, 140% 140%, auto !important;
+            animation: osAurora 18s ease-in-out infinite;
+        }
+
+        /* Frosted glass panels everywhere in the pages */
+        #dashboard-screen main [id^="view-"] .bg-white {
+            background-color: rgba(255,255,255,.62) !important;
+            backdrop-filter: blur(14px) saturate(160%);
+            -webkit-backdrop-filter: blur(14px) saturate(160%);
+            border-color: rgba(255,255,255,.75) !important;
+        }
+        #dashboard-screen main [id^="view-"] table .bg-white,
+        #dashboard-screen main [id^="view-"] td.bg-white { backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+        /* Hero header: dark neon card with rotating gradient edge */
+        [id^="view-"] > div:has(> div > div > h2) {
+            background:
+                radial-gradient(500px 220px at 0% 0%, rgba(129,140,248,.45), transparent 70%),
+                radial-gradient(420px 220px at 100% 100%, rgba(236,72,153,.40), transparent 70%),
+                linear-gradient(135deg, #1e1b4b, #312e81 55%, #581c87) !important;
+            border: 0 !important;
+            isolation: isolate;
+            box-shadow: 0 24px 50px -24px rgba(76,29,149,.7) !important;
+        }
+        [id^="view-"] > div:has(> div > div > h2)::before {
+            content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2px; z-index: -1;
+            background: conic-gradient(from var(--os-angle), #22d3ee, #818cf8, #f472b6, #facc15, #22d3ee);
+            -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+            -webkit-mask-composite: xor; mask-composite: exclude;
+            animation: osSpin 6s linear infinite;
+        }
+        [id^="view-"] > div:has(> div > div > h2) h2 {
+            background: linear-gradient(90deg, #fff, #c7d2fe 40%, #f9a8d4 80%) !important;
+            -webkit-background-clip: text !important; background-clip: text !important;
+            font-size: 2rem !important;
+        }
+        [id^="view-"] > div:has(> div > div > h2) h2 + p { color: #a5b4fc !important; }
+        [id^="view-"] > div:has(> div > div > h2) > div:first-child > div:first-child[class*="bg-gradient"] {
+            background: linear-gradient(135deg, #22d3ee, #818cf8 50%, #f472b6) !important;
+            animation: osFloat 4s ease-in-out infinite;
+        }
+        /* Controls inside the dark hero become glass chips */
+        [id^="view-"] > div:has(> div > div > h2) select,
+        [id^="view-"] > div:has(> div > div > h2) input,
+        [id^="view-"] > div:has(> div > div > h2) button {
+            background-color: rgba(255,255,255,.12) !important;
+            border-color: rgba(255,255,255,.22) !important;
+            color: #fff !important;
+            backdrop-filter: blur(8px);
+        }
+        [id^="view-"] > div:has(> div > div > h2) select option { color: #1e1b4b; background: #fff; }
+        [id^="view-"] > div:has(> div > div > h2) input::placeholder { color: rgba(224,231,255,.7) !important; }
+        [id^="view-"] > div:has(> div > div > h2) i { color: #c7d2fe !important; }
+        [id^="view-"] > div:has(> div > div > h2) select:hover,
+        [id^="view-"] > div:has(> div > div > h2) button:hover { background-color: rgba(255,255,255,.2) !important; }
+
+        /* Nested light boxes inside the dark hero become glass too, so their text stays readable */
+        #dashboard-screen main [id^="view-"] > div:has(> div > div > h2) .bg-white,
+        #dashboard-screen main [id^="view-"] > div:has(> div > div > h2) [class*="bg-slate-"],
+        #dashboard-screen main [id^="view-"] > div:has(> div > div > h2) [class*="bg-gray-"] {
+            background-color: rgba(255,255,255,.10) !important;
+            border-color: rgba(255,255,255,.2) !important;
+            box-shadow: none !important;
+        }
+        [id^="view-"] > div:has(> div > div > h2) [class*="text-slate-"],
+        [id^="view-"] > div:has(> div > div > h2) [class*="text-gray-"] { color: #e0e7ff !important; }
+        /* Long filter rows in the hero wrap instead of running off the card */
+        [id^="view-"] > div:has(> div > div > h2) > div:last-child { flex-wrap: wrap; }
+        [id^="view-"] > div:has(> div > div > h2) > div:last-child > * { min-width: 0; }
+
+        /* Stat cards: glass tiles with neon edge on hover and a light sweep */
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl { isolation: isolate; }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl > * { position: relative; z-index: 1; }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl::after {
+            content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 45%; right: auto;
+            height: auto; border-radius: 0; z-index: 0;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,.7), transparent);
+            transform: translateX(-120%) skewX(-20deg);
+        }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:hover::after { animation: osShine .8s ease; }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:hover {
+            transform: translateY(-4px) rotate(-.4deg);
+            box-shadow: 0 0 0 2px rgba(139,92,246,.35), 0 22px 40px -18px rgba(236,72,153,.55) !important;
+        }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl > div:first-child[class*="w-10"] { transition: transform .3s cubic-bezier(.3,1.6,.5,1); }
+        [id^="view-"] .grid > .bg-white.p-4.rounded-xl:hover > div:first-child[class*="w-10"] { transform: scale(1.12) rotate(-8deg); }
+        [id^="view-"] [id$="-count"] {
+            background: linear-gradient(90deg, #1e1b4b, #6d28d9);
+            -webkit-background-clip: text; background-clip: text; color: transparent !important;
+            font-size: 1.9rem !important;
+        }
+
+        /* Tabs pill: active pill gets a moving neon rim */
+        [id^="view-"] > div.border-b:first-child > button.border-indigo-600 {
+            background: linear-gradient(135deg, #6366f1, #a855f7 60%, #ec4899) !important;
+            box-shadow: 0 0 18px -2px rgba(168,85,247,.7) !important;
+        }
+
+        /* Sidebar: darker glass with neon active marker and pulsing dot */
+        #app-sidebar {
+            background:
+                radial-gradient(300px 260px at 0% 0%, rgba(99,102,241,.45), transparent 70%),
+                radial-gradient(260px 300px at 100% 100%, rgba(236,72,153,.35), transparent 70%),
+                #0f0b2e !important;
+        }
+        .app-nav-btn.active-nav {
+            background: linear-gradient(90deg, rgba(129,140,248,.35), rgba(236,72,153,.18)) !important;
+            box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), 0 0 20px -6px rgba(236,72,153,.8) !important;
+        }
+        .app-nav-btn.active-nav::after {
+            content: ""; margin-left: auto; width: 7px; height: 7px; border-radius: 50%;
+            background: #f472b6; animation: osPulse 1.8s ease-out infinite;
+        }
+        #app-sidebar .app-nav-btn:hover .nav-icon { color: #f9a8d4 !important; transform: scale(1.15); }
+        #app-sidebar .app-nav-btn .nav-icon { transition: transform .2s ease, color .2s ease; }
+
+        /* Primary buttons: neon gradient with shine on hover */
+        #dashboard-screen .bg-indigo-600 { position: relative; overflow: hidden; background-image: linear-gradient(135deg, #6366f1, #a855f7 60%, #ec4899) !important; }
+        #dashboard-screen .bg-indigo-600:hover { box-shadow: 0 0 22px -4px rgba(168,85,247,.85) !important; }
+
+        /* Table: glass sheet, gradient header text, row lift */
+        [id^="view-"] table thead th { background: rgba(241,239,255,.85) !important; backdrop-filter: blur(8px); color: #5b21b6 !important; }
+        [id^="view-"] table tbody tr:hover { background: linear-gradient(90deg, rgba(167,139,250,.14), rgba(244,114,182,.08)) !important; box-shadow: inset 3px 0 0 #ec4899 !important; }
+
+        /* Header bar: glass + neon underline glow */
+        #dashboard-screen header { background: rgba(255,255,255,.55) !important; box-shadow: 0 6px 24px -14px rgba(168,85,247,.6); }
+
+        /* Fun custom selection colour */
+        ::selection { background: #f0abfc; color: #1e1b4b; }
+
+        /* Printing stays plain black on white */
+        @media print {
+            body, #dashboard-screen > main { background: #fff !important; }
+        }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 antialiased overflow-hidden">
@@ -477,5 +882,6 @@
     </script>
 
 </body>
-</html> 
+</html>
+ 
  

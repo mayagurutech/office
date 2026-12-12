@@ -665,6 +665,27 @@
         }
     }
 
+    // A double-click (or a second click while "Saving..." shows) used to run the save twice
+    // and create two identical bills, sometimes with the same bill number. Allow only one
+    // save at a time per button, and lock the button until the save finishes.
+    function guardBillSave(fn, btnId) {
+        let running = false;
+        return async function(...args) {
+            if (running) return;
+            running = true;
+            const btn = document.getElementById(btnId);
+            const label = btn ? btn.innerHTML : '';
+            if (btn) btn.disabled = true;
+            try {
+                return await fn.apply(this, args);
+            } finally {
+                running = false;
+                if (btn) { btn.disabled = false; btn.innerHTML = label; }
+            }
+        };
+    }
+    window.generateInvoice = guardBillSave(window.generateInvoice, 'generateInvBtn');
+
     window.openCreateBillModal = async function() {
         if (document.getElementById('billMode')) document.getElementById('billMode').value = 'bill';
         document.getElementById('createBillModalTitle').innerHTML = '<i class="fa-solid fa-file-invoice mr-2"></i> Create New Bill'; 
@@ -782,6 +803,7 @@
             window.closeCreateBillModal(); globalRefresh();
         } catch(err) { console.error(err); showToast("Database Error: " + err.message); btn.innerHTML = originalText; }
     }
+    window.saveManualBill = guardBillSave(window.saveManualBill, 'saveManualBillBtn');
 
     window.printInvoice = function() {
         const element = document.getElementById('print-invoice-area');

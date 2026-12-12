@@ -3289,7 +3289,11 @@
         let month = today.getMonth() - 1; 
         if (month < 0) { month = 11; year--; }
 
-        let optionsHtml = '';
+        // The current month is offered on top (clients sometimes share data early),
+        // but the month whose return is due now (last month) stays selected by default.
+        const curMonthStr = (today.getMonth() + 1).toString().padStart(2, '0');
+        const curDisplay = new Date(today.getFullYear(), today.getMonth(), 1).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+        let optionsHtml = `<option value="${today.getFullYear()}-${curMonthStr}">${curDisplay} (Advance)</option>`;
         for (let i = 0; i < 24; i++) {
             const monthStr = (month + 1).toString().padStart(2, '0');
             const val = `${year}-${monthStr}`;
@@ -3297,7 +3301,7 @@
             const dateObj = new Date(year, month, 1);
             const display = dateObj.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
 
-            optionsHtml += `<option value="${val}">${display}</option>`;
+            optionsHtml += `<option value="${val}"${i === 0 ? ' selected' : ''}>${display}</option>`;
 
             month--;
             if (month < 0) { month = 11; year--; }
@@ -5504,6 +5508,7 @@
         const period = document.getElementById('gstDrawerPeriod').value;
         const btn = document.getElementById('saveGstStuckBtn');
         if (!btn) return;
+        if (!(await window.ensureStaffSession())) return;
         
         const ogHtml = btn.innerHTML;
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
@@ -5565,6 +5570,7 @@
         const transferTo = document.getElementById('gstTransferUserSelect') ? document.getElementById('gstTransferUserSelect').value : '';
         
         if (!note) return showToast("Please type a remark before saving.");
+        if (!(await window.ensureStaffSession())) return;
 
         const btn = document.getElementById('saveNoteOnlyBtn');
         const ogHtml = btn.innerHTML;
@@ -5612,6 +5618,8 @@
         const note = document.getElementById('gstDrawerNote').value.trim();
         const taskNameDisplay = document.getElementById('gstDrawerTaskName').textContent;
         const transferTo = document.getElementById('gstTransferUserSelect') ? document.getElementById('gstTransferUserSelect').value : '';
+
+        if (!(await window.ensureStaffSession())) return;
 
         const btn = document.getElementById('saveGstTaskBtn');
         const ogHtml = btn.innerHTML;

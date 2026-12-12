@@ -455,6 +455,31 @@
         await checkSavedSession();
     });
 
+    // Browsers pause timers in background tabs, so the staff session can lapse while the
+    // app is still on screen. Without it every save runs as an anonymous request and the
+    // database rejects it ("new row violates row-level security policy").
+    // Refresh the session whenever the tab comes back, and check it before saving.
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible' && currentUser) {
+            window.ensureStaffSession().catch(() => {});
+        }
+    });
+
+    window.ensureStaffSession = async function() {
+        let { data: { session } } = await supabaseClient.auth.getSession();
+        const expiresSoon = session && session.expires_at && (session.expires_at * 1000 - Date.now() < 60000);
+        if (session && expiresSoon) {
+            const { data, error } = await supabaseClient.auth.refreshSession();
+            session = error ? null : data.session;
+        }
+        if (!session?.user?.app_metadata?.app_user_id) {
+            if (typeof showToast === 'function') showToast("Your login session has expired. Please log in again — nothing was saved.");
+            logout();
+            return false;
+        }
+        return true;
+    };
+
     // Ends the Supabase session on this device only (other devices stay logged in, as before).
     async function clearSavedSession() {
         localStorage.removeItem('office_os_user_name');
