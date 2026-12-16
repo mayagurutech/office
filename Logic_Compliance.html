@@ -24,7 +24,8 @@
         if (filterVal) { filteredClients = globalClientsList.filter(c => c.standard_services && c.standard_services.split(',').map(s => s.trim().toLowerCase()).includes(filterVal.toLowerCase())); }
         document.getElementById('enrolled-count').innerText = filteredClients.length;
         if (filteredClients.length === 0) { tbody.innerHTML = `<tr><td colspan="2" class="text-center py-6 text-gray-500">No clients enrolled in this service.</td></tr>`; return; }
-        filteredClients.forEach(c => { tbody.innerHTML += `<tr class="border-b border-gray-100 hover:bg-gray-50"><td class="px-4 py-3 font-bold text-blue-600 hover:underline cursor-pointer text-sm" onclick="openUniversalClientProfile('${c.client_id}')">${c.display_name}</td><td class="px-4 py-3 text-gray-500 text-xs">${c.entity_type || '-'}</td></tr>`; });
+        // One insert for all rows ("innerHTML +=" per row re-parses the whole table every time).
+        tbody.innerHTML = filteredClients.map(c => `<tr class="border-b border-gray-100 hover:bg-gray-50"><td class="px-4 py-3 font-bold text-blue-600 hover:underline cursor-pointer text-sm" onclick="openUniversalClientProfile('${c.client_id}')">${c.display_name}</td><td class="px-4 py-3 text-gray-500 text-xs">${c.entity_type || '-'}</td></tr>`).join('');
     }
 
     async function generateManualTasksFromEnrollment(btn) {

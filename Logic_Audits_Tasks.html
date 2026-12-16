@@ -1599,7 +1599,7 @@
     async function openCreateCustomTaskModal() {
         await fetchTeamMembers();
         const datalist = document.getElementById('ctClientDatalist'); datalist.innerHTML = '';
-        globalClientsList.forEach(c => datalist.innerHTML += `<option value="${c.display_name}"></option>`);
+        datalist.innerHTML = globalClientsList.map(c => `<option value="${c.display_name}"></option>`).join("");
         const userSelect = document.getElementById('ctAssignee'); userSelect.innerHTML = '<option value="">-- Unassigned --</option>';
         globalTeamMembers.forEach(u => userSelect.innerHTML += `<option value="${u.id}">${u.name}</option>`);
         document.getElementById('ctClientSearch').value = ''; document.getElementById('ctTaskName').value = ''; document.getElementById('ctDueDate').value = ''; document.getElementById('ctFee').value = '0';

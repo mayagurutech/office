@@ -119,7 +119,7 @@
             if (!dl) { dl = document.createElement('datalist'); dl.id = 'global-client-datalist'; document.body.appendChild(dl); }
             dl.innerHTML = '';
             if (typeof globalClientsList !== 'undefined') {
-                globalClientsList.forEach(c => dl.innerHTML += `<option value="${c.display_name}"></option>`);
+                dl.innerHTML = globalClientsList.map(c => `<option value="${c.display_name}"></option>`).join('');
             }
 
             // Fetch today's debtor acknowledgement logs
@@ -311,6 +311,8 @@
             return;
         }
 
+        // Build all rows, then insert once: "innerHTML +=" per row re-parses the whole table every time.
+        const rowsHtml = [];
         ledgers.forEach(ledger => {
             const safeId = ledger.ledger_id || ledger.id;
             const lastContact = globalContactMap[safeId] ? globalContactMap[safeId].user.split(' ')[0] : 'N/A';
@@ -352,7 +354,7 @@
                 }
             }
 
-            tbody.innerHTML += `
+            rowsHtml.push(`
             <tr onclick='openDebtorDetails(${JSON.stringify(ledger).replace(/'/g, "&#39;")})' class="group hover:bg-slate-50/50 transition-all cursor-pointer">
                 <td class="px-4 py-5">
                     <div class="font-black text-slate-800 text-lg tracking-tight mb-2 group-hover:text-indigo-600 transition-colors">${ledger.tally_ledger_name}</div>
@@ -376,8 +378,9 @@
                         Manage
                     </button>
                 </td>
-            </tr>`;
+            </tr>`);
         });
+        tbody.innerHTML = rowsHtml.join('');
     }
 
     async function openDebtorDetails(ledger) {
