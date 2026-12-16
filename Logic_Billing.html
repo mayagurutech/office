@@ -692,7 +692,7 @@
         document.getElementById('editBillId').value = ''; 
         document.getElementById('proposedBillNumberContainer').classList.add('hidden');
         const firmSelect = document.getElementById('billFirmSelect'); firmSelect.innerHTML = '<option value="">-- Select Billing Firm --</option>';
-        const { data: firms } = await supabaseClient.from('billing_firms').select('*'); if(firms) firms.forEach(f => firmSelect.innerHTML += `<option value="${f.id}">${f.firm_name}</option>`);
+        const { data: firms } = await supabaseClient.from('billing_firms').select('id, firm_name'); if(firms) firms.forEach(f => firmSelect.innerHTML += `<option value="${f.id}">${f.firm_name}</option>`);
         const datalist = document.getElementById('billClientDatalist'); datalist.innerHTML = ''; globalClientsList.forEach(c => datalist.innerHTML += `<option value="${c.display_name}"></option>`);
         document.getElementById('billClientSearch').value = ''; 
         document.getElementById('billServiceDetails').value = ''; 
@@ -707,7 +707,7 @@
         document.getElementById('editBillId').value = ''; 
         document.getElementById('proposedBillNumberContainer').classList.add('hidden');
         const firmSelect = document.getElementById('billFirmSelect'); firmSelect.innerHTML = '<option value="">-- Select Billing Firm --</option>';
-        const { data: firms } = await supabaseClient.from('billing_firms').select('*'); if(firms) firms.forEach(f => firmSelect.innerHTML += `<option value="${f.id}">${f.firm_name}</option>`);
+        const { data: firms } = await supabaseClient.from('billing_firms').select('id, firm_name'); if(firms) firms.forEach(f => firmSelect.innerHTML += `<option value="${f.id}">${f.firm_name}</option>`);
         const datalist = document.getElementById('billClientDatalist'); datalist.innerHTML = ''; globalClientsList.forEach(c => datalist.innerHTML += `<option value="${c.display_name}"></option>`);
         document.getElementById('billClientSearch').value = ''; 
         document.getElementById('billServiceDetails').value = ''; 
@@ -747,7 +747,7 @@
         display.innerText = inv.bill_number;
 
         const firmSelect = document.getElementById('billFirmSelect'); firmSelect.innerHTML = '<option value="">-- Select Billing Firm --</option>';
-        const { data: firms } = await supabaseClient.from('billing_firms').select('*'); if(firms) { firms.forEach(f => { const selected = inv.firm_id === f.id ? 'selected' : ''; firmSelect.innerHTML += `<option value="${f.id}" ${selected}>${f.firm_name}</option>`; }); }
+        const { data: firms } = await supabaseClient.from('billing_firms').select('id, firm_name'); if(firms) { firms.forEach(f => { const selected = inv.firm_id === f.id ? 'selected' : ''; firmSelect.innerHTML += `<option value="${f.id}" ${selected}>${f.firm_name}</option>`; }); }
         const datalist = document.getElementById('billClientDatalist'); datalist.innerHTML = ''; globalClientsList.forEach(c => datalist.innerHTML += `<option value="${c.display_name}"></option>`);
         document.getElementById('billClientSearch').value = inv.clients?.display_name || ''; 
         document.getElementById('billServiceDetails').value = inv.service_name; 

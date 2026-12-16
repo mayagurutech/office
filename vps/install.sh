@@ -239,6 +239,15 @@ for i in $(seq 1 30); do
   [ "$i" = 30 ] && die "Supabase Auth did not create its tables: journalctl -u officeos-auth -n 50"
 done
 psql_su -d officeos -c "grant usage on schema auth to anon, authenticated, service_role"
+
+# Database changes for the VPS (indexes etc.): each file is safe to run again.
+if [ -d "$HERE/sql" ] && [ "$(psql_su -d officeos -Atc "select count(*) from pg_tables where schemaname='public'")" != "0" ]; then
+  say "Applying database changes"
+  for f in "$HERE"/sql/*.sql; do
+    echo "  $(basename "$f")"
+    psql_su -d officeos -f "$f"
+  done
+fi
 systemctl enable --now officeos-rest.service officeos-fn.service officeos-backup.timer
 systemctl restart officeos-rest.service officeos-fn.service
 

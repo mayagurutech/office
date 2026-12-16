@@ -614,7 +614,11 @@
         }
     }
 
-    async function fetchAllRows(queryFn, pageSize = 1000) {
+    // Supabase cloud returns at most 1000 rows per request; our VPS allows 50000 (vps/install.sh
+    // db-max-rows), so there one request usually replaces many sequential ones.
+    // Keep this below the server's max-rows: a short page is read as "no more rows".
+    const DEFAULT_PAGE_SIZE = officeOsConfig ? 10000 : 1000;
+    async function fetchAllRows(queryFn, pageSize = DEFAULT_PAGE_SIZE) {
         let allData = [];
         let from = 0;
         let hasMore = true;
