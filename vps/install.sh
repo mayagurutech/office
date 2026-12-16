@@ -285,7 +285,13 @@ for u in "postgresql@$PG_VER-$PG_CLUSTER" officeos-auth officeos-rest officeos-f
   if systemctl is-active --quiet "$u"; then echo "  ok   $u"; else echo "  FAIL $u"; ok=0; fi
 done
 curl -fs -o /dev/null http://127.0.0.1:8096/auth/v1/health && echo "  ok   auth through nginx" || { echo "  FAIL auth through nginx"; ok=0; }
-curl -fs -o /dev/null -H "Authorization: Bearer $ANON_KEY" http://127.0.0.1:8096/rest/v1/ && echo "  ok   data API through nginx" || { echo "  FAIL data API through nginx"; ok=0; }
+# PostgREST needs a few seconds after a restart to load the schema.
+rest_ok=0
+for i in $(seq 1 20); do
+  curl -fs -o /dev/null -H "Authorization: Bearer $ANON_KEY" http://127.0.0.1:8096/rest/v1/ && { rest_ok=1; break; }
+  sleep 1
+done
+[ "$rest_ok" = 1 ] && echo "  ok   data API through nginx" || { echo "  FAIL data API through nginx"; ok=0; }
 [ "$ok" = 1 ] || die "Something did not start. See: journalctl -u officeos-auth -u officeos-rest -u officeos-fn -n 80"
 
 cat <<EOF
