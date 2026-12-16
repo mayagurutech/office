@@ -15,6 +15,11 @@ SCP=/c/Windows/System32/OpenSSH/scp.exe
 npm run build --silent
 grep -q 'officeos-config.js' dist/index.html || { echo "Build is missing the VPS config line."; exit 1; }
 
+[ -f dist/assets/app.css ] || { echo "Build is missing dist/assets."; exit 1; }
+
+# Upload next to the live files, then swap assets and page in one quick step.
+"$SSH" "$HOST" 'rm -rf /var/www/officeos/assets.new /var/www/officeos/index.html.new'
+"$SCP" -q -r dist/assets "$HOST:/var/www/officeos/assets.new"
 "$SCP" -q dist/index.html "$HOST:/var/www/officeos/index.html.new"
-"$SSH" "$HOST" 'mv /var/www/officeos/index.html.new /var/www/officeos/index.html'
+"$SSH" "$HOST" 'cd /var/www/officeos && rm -rf assets.old && { [ -d assets ] && mv assets assets.old || true; } && mv assets.new assets && mv index.html.new index.html && rm -rf assets.old'
 echo "Published. Staff get it on their next page load."
