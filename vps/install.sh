@@ -258,10 +258,66 @@ window.OFFICEOS_CONFIG = { url: window.location.origin, anonKey: "$ANON_KEY" };
 EOF
 chown "$DEPLOY_USER":www-data "$WWW/officeos-config.js"
 [ -f "$WWW/index.html" ] || echo '<!doctype html><title>Office OS</title><p>Office OS is being set up.</p>' > "$WWW/index.html"
-sed "s/__DOMAIN__/$DOMAIN/g" "$HERE/nginx/officeos.conf" > /etc/nginx/sites-available/officeos
-ln -sf /etc/nginx/sites-available/officeos /etc/nginx/sites-enabled/officeos
-nginx -t
-systemctl reload nginx
+# Public addresses of this server (not Tailscale's 100.x / fd7a: ones).
+IPV4="$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | grep -v '^100\.' | head -1)"
+IPV6="$(ip -6 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | grep -iv '^fd' | head -1)"
+[ -n "$IPV4" ] && [ -n "$IPV6" ] || die "Could not find the server's public IPv4/IPv6 address."
+CERT_DIR="/etc/letsencrypt/live/$DOMAIN"
+
+render_nginx() { # writes the site; HTTPS servers only once a certificate exists
+  install -m 644 "$HERE/nginx/officeos-app.conf" /etc/nginx/snippets/officeos-app.conf
+  sed -e "s/__DOMAIN__/$DOMAIN/g" -e "s/__IPV4__/$IPV4/g" -e "s/__IPV6__/$IPV6/g" "$HERE/nginx/officeos.conf" > /tmp/officeos.nginx
+  if [ ! -f "$CERT_DIR/fullchain.pem" ]; then
+    sed -i '/#__TLS_START__/,/#__TLS_END__/d' /tmp/officeos.nginx
+  fi
+  install -m 644 /tmp/officeos.nginx /etc/nginx/sites-available/officeos && rm -f /tmp/officeos.nginx
+  ln -sf /etc/nginx/sites-available/officeos /etc/nginx/sites-enabled/officeos
+  nginx -t
+  systemctl reload nginx
+}
+install -d -m 755 /var/www/letsencrypt
+render_nginx
+
+# ---------------------------------------------------------------- direct HTTPS (Mumbai)
+# Browsers connect straight to this server instead of via Cloudflare, which routes many
+# Indian connections through Europe (~1 s per request). Only ports 80/443 open, nginx only.
+say "Opening web ports 80/443 in the firewall"
+ufw allow 80/tcp  comment 'Office OS (HTTP -> HTTPS, certificates)' >/dev/null
+ufw allow 443/tcp comment 'Office OS (HTTPS)' >/dev/null
+
+if [ ! -f "$CERT_DIR/fullchain.pem" ]; then
+  apt-get install -y -q certbot
+  say "Waiting for $DOMAIN to point at this server ($IPV4) — switch Cloudflare to 'DNS only' now"
+  for i in $(seq 1 90); do
+    a="$(dig +short A "$DOMAIN" @1.1.1.1 | tail -1)"
+    [ "$a" = "$IPV4" ] && break
+    [ $((i % 6)) = 0 ] && echo "  still waiting (DNS shows ${a:-nothing})..."
+    sleep 10
+  done
+  [ "$(dig +short A "$DOMAIN" @1.1.1.1 | tail -1)" = "$IPV4" ] || die "$DOMAIN does not point at $IPV4 yet. Re-run this script once it does."
+  say "Getting the HTTPS certificate (Let's Encrypt)"
+  certbot certonly --webroot -w /var/www/letsencrypt -d "$DOMAIN" -d "www.$DOMAIN" \
+    --non-interactive --agree-tos --register-unsafely-without-email --keep-until-expiring
+  render_nginx
+fi
+# Renewals (certbot's own timer) reload nginx so the new certificate is used.
+install -d /etc/letsencrypt/renewal-hooks/deploy
+printf '#!/bin/sh\nsystemctl reload nginx\n' > /etc/letsencrypt/renewal-hooks/deploy/officeos-reload-nginx
+chmod 755 /etc/letsencrypt/renewal-hooks/deploy/officeos-reload-nginx
+
+# fail2ban: ban addresses that keep hitting the rate limits (e.g. PIN guessing, scraping).
+if [ -d /etc/fail2ban/jail.d ]; then
+  cat > /etc/fail2ban/jail.d/officeos.conf <<'EOF'
+[nginx-limit-req]
+enabled  = true
+port     = http,https
+logpath  = /var/log/nginx/error.log
+findtime = 10m
+maxretry = 20
+bantime  = 1h
+EOF
+  systemctl reload fail2ban || systemctl restart fail2ban
+fi
 
 # ---------------------------------------------------------------- cloudflare tunnel
 CF=/etc/cloudflared/config.yml
@@ -301,6 +357,10 @@ for i in $(seq 1 20); do
   sleep 1
 done
 [ "$rest_ok" = 1 ] && echo "  ok   data API through nginx" || { echo "  FAIL data API through nginx"; ok=0; }
+if [ -f "$CERT_DIR/fullchain.pem" ]; then
+  curl -fs -o /dev/null --resolve "$DOMAIN:443:$IPV4" "https://$DOMAIN/auth/v1/health" \
+    && echo "  ok   direct HTTPS on $IPV4" || { echo "  FAIL direct HTTPS on $IPV4"; ok=0; }
+fi
 [ "$ok" = 1 ] || die "Something did not start. See: journalctl -u officeos-auth -u officeos-rest -u officeos-fn -n 80"
 
 cat <<EOF
@@ -308,9 +368,10 @@ cat <<EOF
 Setup finished.
 
 Next steps:
-  1. In Cloudflare DNS for $DOMAIN add two records (Proxied, orange cloud):
-       CNAME  @    ${TUNNEL_ID:-<tunnel-id>}.cfargotunnel.com
-       CNAME  www  ${TUNNEL_ID:-<tunnel-id>}.cfargotunnel.com
+  1. Cloudflare DNS for $DOMAIN, both "DNS only" (grey cloud):
+       A     @    $IPV4        AAAA  @    $IPV6
+       CNAME www  $DOMAIN
+     (Fallback via the tunnel: CNAME @ ${TUNNEL_ID:-<tunnel-id>}.cfargotunnel.com, proxied.)
   2. Copy the data from Supabase:   sudo bash import-data.sh
   3. From your PC, publish the page: bash vps/deploy.sh
 EOF
