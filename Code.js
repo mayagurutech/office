@@ -2,9 +2,10 @@
 // 1. WEB APP DEPLOYMENT (Templates)
 // ==========================================
 function doGet() {
-  return HtmlService.createTemplateFromFile('Index')
-      .evaluate()
-      .setTitle('Office OS')
+  // Since 2026-12-16 Office OS runs on its own server (https://multifruit.cloud) with its own
+  // database. This old link only shows where to go, so nobody saves work to the old database.
+  return HtmlService.createHtmlOutputFromFile('Moved')
+      .setTitle('Office OS has moved')
       // DEFAULT stops other websites from embedding the app in a frame (clickjacking).
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT)
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
