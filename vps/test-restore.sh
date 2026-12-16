@@ -43,7 +43,7 @@ SQL
 }
 echo; echo "==> Row counts: restored backup vs live database"
 printf '  %-30s %10s %10s\n' TABLE BACKUP LIVE
-join -a1 -a2 -e MISSING -o 0,1.2,2.2 <(counts $SCRATCH) <(counts officeos) | while read -r t b l; do
+LC_ALL=C join -a1 -a2 -e MISSING -o 0,1.2,2.2 <(counts $SCRATCH) <(counts officeos) | while read -r t b l; do
   mark=""; [ "$b" = "$l" ] || mark="   <- differs (changed since $latest)"
   printf '  %-30s %10s %10s%s\n' "$t" "$b" "$l" "$mark"
 done
