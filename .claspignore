@@ -14,5 +14,6 @@ client_bulk_import_template.xlsx
 temp_clone/**
 scratch/**
 supabase/**
+vps/**
 .claude/**
 node_modules/**

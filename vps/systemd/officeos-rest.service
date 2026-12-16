@@ -1,0 +1,20 @@
+[Unit]
+Description=Office OS - PostgREST data API
+After=network.target postgresql@16-officeos.service officeos-auth.service
+Requires=postgresql@16-officeos.service
+
+[Service]
+User=officeos
+Group=officeos
+ExecStart=/opt/officeos/bin/postgrest /etc/officeos/postgrest.conf
+ExecReload=/bin/kill -SIGUSR1 $MAINPID
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

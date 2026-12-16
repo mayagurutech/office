@@ -1,0 +1,8 @@
+[Unit]
+Description=Office OS - database backup
+After=postgresql@16-officeos.service
+
+[Service]
+Type=oneshot
+User=postgres
+ExecStart=/opt/officeos/bin/backup.sh

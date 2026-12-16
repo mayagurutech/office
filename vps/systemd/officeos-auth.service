@@ -1,0 +1,22 @@
+[Unit]
+Description=Office OS - Supabase Auth (GoTrue)
+After=network.target postgresql@16-officeos.service
+Requires=postgresql@16-officeos.service
+
+[Service]
+User=officeos
+Group=officeos
+WorkingDirectory=/opt/officeos/auth
+EnvironmentFile=/etc/officeos/auth.env
+# No sub-command: runs the database migrations (auth tables, auth.jwt()) and then serves.
+ExecStart=/opt/officeos/auth/auth
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target

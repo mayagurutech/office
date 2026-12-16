@@ -623,6 +623,27 @@
             return showToast("Your session has expired. Please log in again.");
         }
 
+        // On the VPS there is no Apps Script: the server's ai-note function does the drafting.
+        if (!(window.google && google.script && google.script.run)) {
+            try {
+                const { data, error } = await supabaseClient.functions.invoke('ai-note', {
+                    body: { notes: notesBox.value.trim() },
+                    headers: { Authorization: 'Bearer ' + accessToken }
+                });
+                if (error) {
+                    let msg = error.message;
+                    try { msg = (await error.context.json()).error || msg; } catch (_) {}
+                    throw new Error(msg);
+                }
+                notesBox.value = data.note;
+            } catch (err) {
+                showToast(err.message);
+            }
+            aiBtn.innerHTML = originalText;
+            aiBtn.disabled = false;
+            return;
+        }
+
         google.script.run
             .withSuccessHandler(function(draftedNote) {
                 notesBox.value = draftedNote;

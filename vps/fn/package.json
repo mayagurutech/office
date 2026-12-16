@@ -1,0 +1,9 @@
+{
+  "name": "officeos-fn",
+  "private": true,
+  "type": "module",
+  "description": "Office OS server functions on the VPS: office-login and ai-note",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.0"
+  }
+}

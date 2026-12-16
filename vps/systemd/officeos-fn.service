@@ -1,0 +1,20 @@
+[Unit]
+Description=Office OS - functions (office-login, ai-note)
+After=network.target officeos-auth.service officeos-rest.service
+
+[Service]
+User=officeos
+Group=officeos
+WorkingDirectory=/opt/officeos/fn
+EnvironmentFile=/etc/officeos/fn.env
+ExecStart=/usr/bin/node /opt/officeos/fn/server.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target

@@ -4,11 +4,15 @@
     // ==========================================
 
     // --- 1. INITIALIZE SUPABASE CONNECTION ---
-    const supabaseUrl = 'https://xeebucvvaxyglwjkkfvr.supabase.co';
-    // Public (publishable) key: safe to ship to the browser. On its own it can read nothing —
-    // every table requires the staff session issued by the office-login edge function.
+    // On the VPS (multifruit.cloud) the server writes /officeos-config.js with its own address
+    // and public anon key; build.js loads it into dist/index.html. The Apps Script copy has no
+    // such file and keeps using Supabase cloud.
+    const officeOsConfig = window.OFFICEOS_CONFIG || null;
+    const supabaseUrl = officeOsConfig ? officeOsConfig.url : 'https://xeebucvvaxyglwjkkfvr.supabase.co';
+    // Public (publishable / anon) key: safe to ship to the browser. On its own it can read nothing —
+    // every table requires the staff session issued by the office-login function.
     // Never put a secret / service_role key here.
-    const supabaseKey = 'sb_publishable_wCxNkkIy9WE_6SKBqDAgqA_VpAClSoX';
+    const supabaseKey = officeOsConfig ? officeOsConfig.anonKey : 'sb_publishable_wCxNkkIy9WE_6SKBqDAgqA_VpAClSoX';
 
     const supabaseClient = window.supabase.createClient(supabaseUrl, supabaseKey);
     window.supabaseClient = supabaseClient;
