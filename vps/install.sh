@@ -285,7 +285,9 @@ say "Opening web ports 80/443 in the firewall"
 ufw allow 80/tcp  comment 'Office OS (HTTP -> HTTPS, certificates)' >/dev/null
 ufw allow 443/tcp comment 'Office OS (HTTPS)' >/dev/null
 
-if [ ! -f "$CERT_DIR/fullchain.pem" ]; then
+if [ "${SKIP_TLS:-0}" = 1 ]; then
+  echo "  SKIP_TLS=1: not getting a certificate this run (site stays on the Cloudflare tunnel)."
+elif [ ! -f "$CERT_DIR/fullchain.pem" ]; then
   apt-get install -y -q certbot
   say "Waiting for $DOMAIN to point at this server ($IPV4) — switch Cloudflare to 'DNS only' now"
   for i in $(seq 1 90); do
