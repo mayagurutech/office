@@ -86,6 +86,11 @@ const AI_NOTE_MAX_CHARS = 2000;
 const AI_NOTE_LIMIT_PER_HOUR = 30;
 const aiUsage = new Map(); // "staffId:hour" -> count
 
+// The token is verified by getUser() first; only then is its payload read for the 2FA level.
+function tokenClaims(token) {
+  try { return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8")); } catch { return {}; }
+}
+
 async function requireStaff(authHeader) {
   const token = String(authHeader || "").replace(/^Bearer\s+/i, "").trim();
   if (!token) throw [401, "Please log in again to use this feature."];
@@ -93,7 +98,43 @@ async function requireStaff(authHeader) {
   if (error || !data?.user) throw [401, "Your session has expired. Please log in again."];
   const staffId = data.user.app_metadata?.app_user_id;
   if (!staffId) throw [403, "Only Office OS staff can use this feature."];
+  if (tokenClaims(token).aal !== "aal2") throw [403, "Please complete the authenticator code step first."];
   return String(staffId);
+}
+
+// ------------------------------------------------------------------ reset-2fa
+// An admin removes another staff member's authenticator (lost / new phone). That person then
+// sets up a new one at their next login. Admins cannot reset their own here.
+async function reset2fa(body, authHeader) {
+  let callerId;
+  try { callerId = await requireStaff(authHeader); } catch ([status, msg]) { return [status, { error: msg }]; }
+
+  const { data: caller, error: callerErr } = await admin.from("users").select("id, role, name").eq("id", callerId).single();
+  if (callerErr || !caller || caller.role !== "Admin") return [403, { error: "Only admins can reset 2FA." }];
+
+  const targetId = String(body?.user_id ?? "").trim();
+  if (!/^[0-9a-zA-Z-]{1,64}$/.test(targetId)) return [400, { error: "Invalid user." }];
+  if (targetId === String(callerId)) return [400, { error: "You cannot reset your own 2FA here." }];
+
+  const { data: target, error: targetErr } = await admin.from("users").select("id, name").eq("id", targetId).single();
+  if (targetErr || !target) return [404, { error: "User not found." }];
+
+  const email = `${target.id}@staff.officeos.local`;
+  const { data: list, error: listErr } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+  if (listErr) { console.error("listUsers:", listErr); return [500, { error: "Server error." }]; }
+  const authUser = (list?.users || []).find((u) => u.email === email);
+  if (!authUser) return [200, { ok: true, removed: 0 }]; // never logged in: nothing to reset
+
+  const { data: factors, error: fErr } = await admin.auth.admin.mfa.listFactors({ userId: authUser.id });
+  if (fErr) { console.error("listFactors:", fErr); return [500, { error: "Server error." }]; }
+  let removed = 0;
+  for (const f of factors?.factors || []) {
+    const { error: dErr } = await admin.auth.admin.mfa.deleteFactor({ id: f.id, userId: authUser.id });
+    if (dErr) { console.error("deleteFactor:", dErr); return [500, { error: "Server error." }]; }
+    removed++;
+  }
+  console.log(`2FA reset for user ${target.id} by admin ${caller.id} (${removed} factor(s))`);
+  return [200, { ok: true, removed }];
 }
 
 async function aiNote(body, authHeader) {
@@ -150,6 +191,7 @@ async function aiNote(body, authHeader) {
 const routes = {
   "/functions/v1/office-login": (body) => officeLogin(body),
   "/functions/v1/ai-note": (body, req) => aiNote(body, req.headers.authorization),
+  "/functions/v1/reset-2fa": (body, req) => reset2fa(body, req.headers.authorization),
 };
 
 function send(res, status, body) {

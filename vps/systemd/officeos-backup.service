@@ -1,6 +1,7 @@
 [Unit]
 Description=Office OS - database backup
-After=postgresql@16-officeos.service
+After=postgresql@16-officeos.service network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot

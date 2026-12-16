@@ -68,6 +68,10 @@ grant all on all sequences in schema public to anon, authenticated, service_role
 grant all on all functions in schema public to anon, authenticated, service_role;
 commit;
 SQL
+# Re-apply the VPS-only database rules (indexes, 2FA requirement): the import replaced them.
+for f in "$(dirname "$0")"/sql/*.sql; do
+  [ -f "$f" ] && { echo "  applying $(basename "$f")"; psql_su < "$f"; }
+done
 psql_su -c "notify pgrst, 'reload schema'"
 
 echo

@@ -476,7 +476,7 @@
             const { data, error } = await supabaseClient.auth.refreshSession();
             session = error ? null : data.session;
         }
-        if (!session?.user?.app_metadata?.app_user_id) {
+        if (!session?.user?.app_metadata?.app_user_id || (officeOsConfig && sessionAal(session) !== 'aal2')) {
             if (typeof showToast === 'function') showToast("Your login session has expired. Please log in again — nothing was saved.");
             logout();
             return false;
@@ -501,6 +501,9 @@
         const appUserId = session?.user?.app_metadata?.app_user_id;
 
         if (appUserId && savedDate === today) {
+            let passed = false;
+            try { passed = await requireSecondFactor(); } catch (e) { console.warn("2FA check failed:", e); }
+            if (!passed) { await clearSavedSession(); return; }
             const { data, error } = await supabaseClient.from('users').select('*').eq('id', appUserId).single();
 
             if (!error && data) {
@@ -525,6 +528,103 @@
             await clearSavedSession();
         }
     }
+
+    // ---------------------------------------------------------------- 2FA (authenticator app)
+    // On the VPS every table requires an "aal2" session: name + PIN, then a 6-digit code from an
+    // authenticator app. First login after this shows a QR code to set the app up.
+    function sessionAal(session) {
+        try { return JSON.parse(atob(session.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).aal; } catch (e) { return null; }
+    }
+
+    // Resolves true once this browser's session has passed 2FA, false if the person cancels.
+    async function requireSecondFactor() {
+        if (!officeOsConfig) return true; // the old Apps Script copy has no 2FA
+        const { data: aal, error } = await supabaseClient.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (error) throw error;
+        if (aal.currentLevel === 'aal2') return true;
+
+        const { data: factors, error: fErr } = await supabaseClient.auth.mfa.listFactors();
+        if (fErr) throw fErr;
+        const verified = (factors?.totp || []).find(f => f.status === 'verified');
+        if (verified) return showSecondFactorDialog({ mode: 'verify', factorId: verified.id });
+
+        // No working authenticator yet: drop any half-finished set-up, then start a new one.
+        for (const f of (factors?.all || []).filter(f => f.status !== 'verified')) {
+            try { await supabaseClient.auth.mfa.unenroll({ factorId: f.id }); } catch (e) {}
+        }
+        const { data: en, error: enErr } = await supabaseClient.auth.mfa.enroll({
+            factorType: 'totp', issuer: 'Office OS',
+            friendlyName: 'Office OS ' + new Date().toISOString().slice(0, 16)
+        });
+        if (enErr) throw enErr;
+        return showSecondFactorDialog({ mode: 'enroll', factorId: en.id, qr: en.totp.qr_code, secret: en.totp.secret });
+    }
+
+    function showSecondFactorDialog({ mode, factorId, qr, secret }) {
+        return new Promise(resolve => {
+            document.getElementById('mfa-overlay')?.remove();
+            const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const ov = document.createElement('div');
+            ov.id = 'mfa-overlay';
+            ov.className = 'fixed inset-0 z-[9999] bg-slate-900/80 flex items-center justify-center p-4';
+            ov.innerHTML = `
+              <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 text-center">
+                <div class="h-12 w-12 mx-auto mb-3 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-xl"><i class="fa-solid fa-lock"></i></div>
+                <h2 class="text-xl font-bold text-gray-800 mb-1">${mode === 'enroll' ? 'Set up 2-step login' : 'Enter your code'}</h2>
+                ${mode === 'enroll' ? `
+                  <p class="text-sm text-gray-500 mb-3">Install <b>Google Authenticator</b> or <b>Microsoft Authenticator</b> on your phone, tap <b>+</b>, and scan this code. You only do this once.</p>
+                  <img id="mfa-qr" alt="QR code" class="mx-auto w-48 h-48 border border-gray-200 rounded-lg mb-2">
+                  <details class="text-xs text-gray-500 mb-3"><summary class="cursor-pointer">Can't scan? Enter this key instead</summary><div class="font-mono break-all mt-1 select-all">${esc(secret)}</div></details>
+                  <p class="text-sm text-gray-600 mb-2">Then type the 6-digit code it shows:</p>`
+                : `<p class="text-sm text-gray-500 mb-3">Open your authenticator app and type the 6-digit code for Office OS.</p>`}
+                <input id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"
+                  class="w-40 mx-auto block text-center text-2xl tracking-[0.4em] font-mono p-3 border border-gray-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500">
+                <div id="mfa-error" class="text-sm text-red-600 mt-2 hidden"></div>
+                <div class="flex gap-3 mt-5">
+                  <button id="mfa-cancel" class="flex-1 px-4 py-3 rounded-xl border border-gray-300 text-gray-700 font-bold hover:bg-gray-50">Cancel</button>
+                  <button id="mfa-ok" class="flex-1 px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">Verify</button>
+                </div>
+                <p class="text-xs text-gray-400 mt-4">Lost your phone? Ask an admin to reset your 2-step login.</p>
+              </div>`;
+            document.body.appendChild(ov);
+            if (mode === 'enroll') ov.querySelector('#mfa-qr').src = qr; // data: URL from the auth server
+            const input = ov.querySelector('#mfa-code'), errBox = ov.querySelector('#mfa-error'), ok = ov.querySelector('#mfa-ok');
+            input.focus();
+            const finish = (val) => { ov.remove(); resolve(val); };
+            ov.querySelector('#mfa-cancel').onclick = () => finish(false);
+            const submit = async () => {
+                const code = input.value.replace(/\D/g, '');
+                if (code.length !== 6) { errBox.textContent = 'Enter the 6-digit code.'; errBox.classList.remove('hidden'); return; }
+                ok.disabled = true; ok.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+                const { error } = await supabaseClient.auth.mfa.challengeAndVerify({ factorId, code });
+                if (error) {
+                    errBox.textContent = /rate|too many/i.test(error.message) ? 'Too many tries. Wait a minute and try again.' : 'That code did not work. Check the time on your phone and try the newest code.';
+                    errBox.classList.remove('hidden'); ok.disabled = false; ok.innerHTML = 'Verify'; input.select();
+                    return;
+                }
+                finish(true);
+            };
+            ok.onclick = submit;
+            input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+        });
+    }
+
+    window.resetUser2fa = async function() {
+        const userId = document.getElementById('adminUserSelect')?.value;
+        const user = (window.adminUsersList || []).find(u => String(u.id) === String(userId));
+        if (!user) return;
+        if (!confirm(`Reset 2-step login for ${user.name}?\n\nUse this when they have a new or lost phone. They will scan a new QR code at their next login.`)) return;
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        const { data, error } = await supabaseClient.functions.invoke('reset-2fa', {
+            body: { user_id: user.id }, headers: { Authorization: 'Bearer ' + (session?.access_token || '') }
+        });
+        if (error) {
+            let msg = 'Could not reset 2FA.';
+            try { const b = await error.context.json(); if (b?.error) msg = b.error; } catch (e) {}
+            showToast(msg); return;
+        }
+        showToast(`2-step login reset for ${user.name}. They will set it up again at next login.`);
+    };
 
     // Name + PIN are checked server-side by the office-login edge function, which returns a
     // one-time token that becomes this browser's Supabase session.
@@ -562,6 +662,11 @@
 
             if(error || !data) {
                 err.innerText = error || "Invalid Name or PIN.";
+                err.classList.remove('hidden');
+                btn.innerHTML = 'Sign In';
+            } else if (!(await requireSecondFactor())) {
+                await clearSavedSession();
+                err.innerText = "Login cancelled. The 6-digit code is required.";
                 err.classList.remove('hidden');
                 btn.innerHTML = 'Sign In';
             } else {
@@ -1784,13 +1889,17 @@
         const archiveBtnText = document.getElementById('archiveUserBtnText');
         const archiveBtn = document.getElementById('archiveUserBtn');
         
-        if(!userId) { 
-            container.innerHTML = '<div class="text-center text-sm text-gray-400 mt-4">Select a user above to view permissions.</div>'; 
+        const reset2faBtn = document.getElementById('reset2faBtn');
+        if(!userId) {
+            container.innerHTML = '<div class="text-center text-sm text-gray-400 mt-4">Select a user above to view permissions.</div>';
             if (archiveBtn) archiveBtn.classList.add('hidden');
-            return; 
+            if (reset2faBtn) reset2faBtn.classList.add('hidden');
+            return;
         }
 
         if (archiveBtn) archiveBtn.classList.remove('hidden');
+        // Only on the VPS build (2FA lives there), and not for your own account.
+        if (reset2faBtn) reset2faBtn.classList.toggle('hidden', !officeOsConfig || String(userId) === String(currentUser?.id));
 
         const user = window.adminUsersList.find(u => u.id === userId);
         const userPerms = user.permissions || []; 
