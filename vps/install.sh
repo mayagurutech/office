@@ -245,7 +245,7 @@ if [ -d "$HERE/sql" ] && [ "$(psql_su -d officeos -Atc "select count(*) from pg_
   say "Applying database changes"
   for f in "$HERE"/sql/*.sql; do
     echo "  $(basename "$f")"
-    psql_su -d officeos -f "$f"
+    psql_su -d officeos < "$f"   # via stdin: the postgres user cannot read the deploy user's home
   done
 fi
 systemctl enable --now officeos-rest.service officeos-fn.service officeos-backup.timer
