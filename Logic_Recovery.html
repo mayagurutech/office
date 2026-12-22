@@ -13,10 +13,19 @@
         try {
             const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
             
-            const [resLedgers, resPayments, resLogs] = await Promise.all([
+            const todayStartD = new Date();
+            todayStartD.setHours(0, 0, 0, 0);
+            const [resLedgers, resPayments, resLogs, resAck] = await Promise.all([
                 supabaseClient.from('tally_ledgers').select('*').gt('current_balance', 0),
                 supabaseClient.from('payments').select('amount').gte('payment_date', startOfMonth),
-                fetchAllRows((from, to) => supabaseClient.from('follow_up_logs').select('timestamp, ledger_id, user_id, users(name)').order('timestamp', { ascending: false }).order('log_id', { ascending: false }).range(from, to))
+                // Latest follow-up per ledger from the debtor_last_contact view (vps/sql/003);
+                // falls back to reading every log if the view isn't there.
+                fetchAllRows((from, to) => supabaseClient.from('debtor_last_contact').select('timestamp, ledger_id, user_id, user_name').order('ledger_id').range(from, to))
+                    .then(res => res.error
+                        ? fetchAllRows((from, to) => supabaseClient.from('follow_up_logs').select('timestamp, ledger_id, user_id, users(name)').order('timestamp', { ascending: false }).order('log_id', { ascending: false }).range(from, to))
+                        : res),
+                // Today's acknowledgements, fetched together with the rest instead of afterwards
+                supabaseClient.from('follow_up_logs').select('ledger_id').eq('user_id', currentUser.id).gte('timestamp', todayStartD.toISOString())
             ]);
             
             let ledgers = resLedgers.data || [];
@@ -73,10 +82,10 @@
             
             if(recentLogs) {
                 recentLogs.forEach(log => {
-                    if(!globalContactMap[log.ledger_id] || new Date(log.timestamp) > new Date(globalContactMap[log.ledger_id].time)) {
+                    if(!globalContactMap[log.ledger_id]) { // logs arrive newest first
                         globalContactMap[log.ledger_id] = { 
                             time: log.timestamp, 
-                            user: log.users?.name || 'System',
+                            user: log.user_name || log.users?.name || 'System',
                             user_id: log.user_id
                         };
                     }
@@ -122,14 +131,8 @@
                 dl.innerHTML = globalClientsList.map(c => `<option value="${c.display_name}"></option>`).join('');
             }
 
-            // Fetch today's debtor acknowledgement logs
-            const todayStartD = new Date();
-            todayStartD.setHours(0, 0, 0, 0);
-            const { data: debtorAckLogs } = await supabaseClient
-                .from('follow_up_logs')
-                .select('ledger_id')
-                .eq('user_id', currentUser.id)
-                .gte('timestamp', todayStartD.toISOString());
+            // Today's debtor acknowledgement logs (fetched above)
+            const debtorAckLogs = resAck && resAck.data;
             
             window.globalDebtorAckTodayMap = {};
             if (debtorAckLogs) {
@@ -145,6 +148,13 @@
         } catch (error) {
             tbody.innerHTML = `<tr><td colspan="5" class="text-center p-12 bg-rose-50/40"><div class="flex flex-col items-center"><div class="h-14 w-14 bg-rose-100 text-rose-500 flex items-center justify-center rounded-full mb-4 text-xl"><i class="fa-solid fa-triangle-exclamation"></i></div><p class="text-rose-600 font-black tracking-tight mb-1">Couldn't load your debtors</p><p class="text-rose-400 text-xs font-semibold">${error.message}</p></div></td></tr>`;
         }
+    }
+
+    // Search box: filter after a short pause in typing, not on every key
+    let debtorSearchTimer = null;
+    function filterDebtorsDebounced() {
+        clearTimeout(debtorSearchTimer);
+        debtorSearchTimer = setTimeout(filterDebtors, 200);
     }
 
     async function filterDebtors() {
@@ -311,6 +321,14 @@
             return;
         }
 
+        // Lookup maps built once instead of scanning the full lists for every row
+        const debtorOwnerById = {};
+        (window.globalAssignmentsList || []).forEach(a => {
+            if (a.service_type === 'Debtor Recovery' && !debtorOwnerById[a.client_id]) debtorOwnerById[a.client_id] = a.maker_id;
+        });
+        const teamNameById = {};
+        (window.globalTeamMembers || []).forEach(u => { teamNameById[u.id] = u.name; });
+
         // Build all rows, then insert once: "innerHTML +=" per row re-parses the whole table every time.
         const rowsHtml = [];
         ledgers.forEach(ledger => {
@@ -318,11 +336,8 @@
             const lastContact = globalContactMap[safeId] ? globalContactMap[safeId].user.split(' ')[0] : 'N/A';
             
             let ownerName = 'Unassigned';
-            const assignment = (window.globalAssignmentsList || []).find(a => a.client_id === safeId && a.service_type === 'Debtor Recovery');
-            if (assignment) {
-                const user = (window.globalTeamMembers || []).find(u => u.id === assignment.maker_id);
-                if (user) ownerName = user.name;
-            }
+            const ownerId = debtorOwnerById[safeId];
+            if (ownerId && teamNameById[ownerId]) ownerName = teamNameById[ownerId];
 
             let dateDisplay = '<span class="text-slate-300">--</span>';
             let sevBadge = '<span class="px-3 py-1 bg-slate-50 text-slate-400 rounded-xl font-black text-[11px] uppercase tracking-wider border border-slate-100">No Follow-up</span>';
@@ -539,7 +554,7 @@
             closeDebtorDrawer();
             
             // Full refresh to update table rows
-            if (typeof globalRefresh === 'function') globalRefresh(); else loadDebtorsData();
+            loadDebtorsData(); // only this page's data; globalRefresh re-downloaded the whole app on every action
         } catch (err) {
             showToast("Error transferring case: " + err.message);
         } finally {
@@ -574,7 +589,7 @@
             }]);
             
             closeDebtorDrawer();
-            if (typeof globalRefresh === 'function') globalRefresh(); else loadDebtorsData();
+            loadDebtorsData(); // only this page's data; globalRefresh re-downloaded the whole app on every action
         }
     }
 
@@ -601,7 +616,7 @@
             await supabaseClient.from('follow_up_logs').insert([{ ledger_id: safeId, user_id: currentUser.id, notes: autoNote, amount_promised: 0, timestamp: timestamp }]);
             
             closeDebtorDrawer(); 
-            if (typeof globalRefresh === 'function') globalRefresh(); else loadDebtorsData();
+            loadDebtorsData(); // only this page's data; globalRefresh re-downloaded the whole app on every action
         }
     }
 
@@ -699,7 +714,7 @@
             btn.innerHTML = '<i class="fa-solid fa-check"></i> Save Call Log';
             
             closeDebtorDrawer();
-            if (typeof globalRefresh === 'function') globalRefresh(); else loadDebtorsData();
+            loadDebtorsData(); // only this page's data; globalRefresh re-downloaded the whole app on every action
         } catch (err) {
             showToast("Error saving log: " + err.message);
             btn.innerHTML = '<i class="fa-solid fa-check"></i> Save Call Log';
@@ -851,7 +866,7 @@
                 if (mapSection) mapSection.classList.add('hidden');
                 
                 showToast("Sync complete! New unmapped ledgers have been added to your list. Credits were successfully ignored.");
-                if (typeof globalRefresh === 'function') globalRefresh(); else loadDebtorsData();
+                loadDebtorsData(); // only this page's data; globalRefresh re-downloaded the whole app on every action
 
             } catch (err) {
                 showToast("Error parsing JSON file: " + err.message);
