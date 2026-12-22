@@ -452,10 +452,8 @@
         const select = document.getElementById(selectId);
         if (!select) return;
         await ensureTransferUsersLoaded();
-        select.innerHTML = '<option value="">-- Keep Current Owner --</option>';
-        globalTeamUsers.forEach(u => {
-            select.innerHTML += `<option value="${u.id}">${u.name}</option>`;
-        });
+        select.innerHTML = '<option value="">-- Keep Current Owner --</option>' +
+            globalTeamUsers.map(u => `<option value="${u.id}">${u.name}</option>`).join('');
     }
 
     async function transferClientWorkflow(clientId, serviceType, userId) {
@@ -543,48 +541,55 @@
 
         container.innerHTML = '<div class="text-center py-12 text-slate-400 bg-white rounded-3xl border border-dashed border-slate-200"><i class="fa-solid fa-spinner fa-spin text-2xl mb-2"></i><br>Fetching subsidy records...</div>';
 
-        await refreshGlobalCache();
-        await loadSubsidyCategories(); // Ensure checklists are loaded
+        // globalRefresh() reloads the shared cache right before calling us; only reload it here if it is stale
+        if (!window.globalCacheLoadedAt || (Date.now() - window.globalCacheLoadedAt) > 30000 || !(window.globalAllClientsList || []).length) {
+            await refreshGlobalCache();
+        }
+
+        // Housekeeping: remove "General Subsidy" cases (not needed). Not awaited so the page doesn't wait on a write.
+        supabaseClient.from('client_subsidies').delete().ilike('subsidy_name', 'General Subsidy')
+            .then(({ error }) => { if (error) console.warn('General Subsidy cleanup failed:', error.message); });
+
+        const todayStart = new Date();
+        todayStart.setHours(0,0,0,0);
+
+        // All reads at once instead of one after another
+        const [visRes, , subsidiesRes, logsRes, ackRes, invoicesRes] = await Promise.all([
+            supabaseClient.from('page_visibility_settings').select('enrolled_services').eq('page_id', 'view-startups-subsidy').maybeSingle(),
+            fetchSubsidySettings(), // categories + checklists
+            supabaseClient.from('client_subsidies').select('*'),
+            fetchAllRows((from, to) => supabaseClient
+                .from('task_logs')
+                .select('client_id, note, timestamp, users(name)')
+                .is('task_id', null)
+                .or('note.ilike.%[StartupSubsidyUpdate::%,note.ilike.%[STARTUP_REFERENCE]%')
+                .order('timestamp', { ascending: false })
+                .order('log_id', { ascending: false })
+                .range(from, to)),
+            supabaseClient.from('task_logs').select('client_id, note')
+                .eq('user_id', currentUser.id)
+                .gte('timestamp', todayStart.toISOString()),
+            supabaseClient.from('invoices').select('*').ilike('service_name', 'Subsidy Fees - %')
+        ]);
+        const visSettings = visRes && visRes.data;
+        const subsidiesData = subsidiesRes && subsidiesRes.data;
+        const subsidyLogs = logsRes && logsRes.data;
+        const subsidyAckLogs = ackRes && ackRes.data;
+        const subsidyInvoices = invoicesRes && invoicesRes.data;
 
         const sourceList = window.globalAllClientsList || globalClientsList || [];
-        // Filter clients based on Page Visibility Settings
-        const { data: visSettings } = await supabaseClient.from('page_visibility_settings').select('enrolled_services').eq('page_id', 'view-startups-subsidy').single();
         const allowedServices = (visSettings && visSettings.enrolled_services) ? visSettings.enrolled_services : ['Startup', 'Subsidy'];
-        
+
         const eligibleClients = sourceList.filter(c => {
             if (c.is_active === false) return false;
             if (!c.standard_services) return false;
             const clientServices = c.standard_services.split(',').map(s => s.trim().toLowerCase());
-            
+
             // Force include if service is 'startup' or 'subsidy' as per user request
             if (clientServices.includes('startup') || clientServices.includes('subsidy')) return true;
-            
+
             return allowedServices.some(as => clientServices.includes(as.toLowerCase()));
         });
-
-        await fetchSubsidySettings();
-
-
-
-        // Cleanup "General Subsidy" cases (not needed/useful)
-        await supabaseClient
-            .from('client_subsidies')
-            .delete()
-            .ilike('subsidy_name', 'General Subsidy');
-
-        const { data: subsidiesData } = await supabaseClient
-            .from('client_subsidies')
-            .select('*');
-
-        const { data: subsidyLogs } = await fetchAllRows((from, to) => supabaseClient
-            .from('task_logs')
-            .select('client_id, note, timestamp, users(name)')
-            .is('task_id', null)
-            .or('note.ilike.%[StartupSubsidyUpdate::%,note.ilike.%[STARTUP_REFERENCE]%')
-            .order('timestamp', { ascending: false })
-            .order('log_id', { ascending: false })
-            .range(from, to));
-        console.log(`[CRM Debug] Loaded ${subsidyLogs ? subsidyLogs.length : 0} logs and ${subsidiesData ? subsidiesData.length : 0} subsidies`);
 
         // Note: window.globalChecklistStatusMap and window.globalChecklistRemarksMap
         // are loaded and parsed globally in refreshGlobalCache() inside Logic_Core.html
@@ -609,15 +614,25 @@
             subsidiesByClient[sub.client_id].push(sub);
         });
 
-        const logsByClient = {};
+        // Parse every update log once and bucket it by client + subsidy type
+        const historyByClientType = {};
         (subsidyLogs || []).forEach(log => {
-            if (!logsByClient[log.client_id]) logsByClient[log.client_id] = [];
-            logsByClient[log.client_id].push(log);
+            const upd = parseStartupSubsidyUpdateLog(log.note);
+            if (!upd || !upd.subsidyType) return;
+            const hk = log.client_id + '|' + upd.subsidyType.toLowerCase();
+            (historyByClientType[hk] = historyByClientType[hk] || []).push({
+                rate: upd.payload.rate || '',
+                fees_received: upd.payload.fees_received || '',
+                status: upd.payload.status || 'Pending',
+                remark: upd.payload.remark || '',
+                next_followup_date: upd.payload.next_followup_date || '',
+                timestamp: log.timestamp || null,
+                user_name: log.users?.name || 'System'
+            });
         });
 
         eligibleClients.forEach(client => {
             const clientSubsidies = subsidiesByClient[client.client_id] || [];
-            const clientLogs = logsByClient[client.client_id] || [];
 
             clientSubsidies.forEach(sub => {
                 const key = makeStartupSubsidyKey(client.client_id, sub.subsidy_name);
@@ -639,23 +654,8 @@
                 });
 
                 // Populate history from logs for this specific subsidy type
-                if (!globalStartupsSubsidyHistoryMap[key]) globalStartupsSubsidyHistoryMap[key] = [];
-                
-                clientLogs.forEach(log => {
-                    const upd = parseStartupSubsidyUpdateLog(log.note);
-                    if (upd && upd.subsidyType.toLowerCase() === sub.subsidy_name.toLowerCase()) {
-                        globalStartupsSubsidyHistoryMap[key].push({
-                            rate: upd.payload.rate || '',
-                            fees_received: upd.payload.fees_received || '',
-                            status: upd.payload.status || 'Pending',
-                            remark: upd.payload.remark || '',
-                            next_followup_date: upd.payload.next_followup_date || '',
-                            timestamp: log.timestamp || null,
-                            user_name: log.users?.name || 'System'
-                        });
-                    }
-                });
-                
+                globalStartupsSubsidyHistoryMap[key] = (historyByClientType[client.client_id + '|' + String(sub.subsidy_name || '').toLowerCase()] || []).slice();
+
                 // Sort history descending by timestamp
                 globalStartupsSubsidyHistoryMap[key].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
             });
@@ -682,14 +682,7 @@
             }
         }
 
-        // Fetch today's subsidy activity (any update or acknowledge)
-        const todayStart = new Date();
-        todayStart.setHours(0,0,0,0);
-        const { data: subsidyAckLogs } = await supabaseClient
-            .from('task_logs')
-            .select('client_id, note')
-            .eq('user_id', currentUser.id)
-            .gte('timestamp', todayStart.toISOString());
+        // Today's subsidy activity (any update or acknowledge), fetched above
 
         window.globalSubsidyAckTodayMap = {};
         if (subsidyAckLogs) {
@@ -710,11 +703,7 @@
             });
         }
 
-        // Fetch active subsidy invoices dynamically
-        const { data: subsidyInvoices } = await supabaseClient
-            .from('invoices')
-            .select('*')
-            .ilike('service_name', 'Subsidy Fees - %');
+        // Active subsidy invoices, fetched above
 
         window.globalSubsidyInvoicesMap = {};
         if (subsidyInvoices) {
@@ -907,6 +896,16 @@
             });
         }
 
+        // Lookup maps built once (instead of scanning the full lists for every case)
+        const assignmentByClientSvc = {};
+        (window.globalAssignmentsList || []).forEach(a => {
+            const k = a.client_id + '|' + a.service_type;
+            if (!assignmentByClientSvc[k]) assignmentByClientSvc[k] = a;
+        });
+        const teamById = {};
+        (window.globalTeamMembers || []).forEach(u => { teamById[u.id] = u; });
+
+        const cardsHtml = [];
         clientIds.forEach(clientId => {
             const rows = grouped[clientId];
             
@@ -965,7 +964,6 @@
                 }
                 const key = makeStartupSubsidyKey(row.client_id, row.subsidy_type);
                 const latest = globalStartupsSubsidyLatestMap[key] || {};
-                console.log(`[CRM Debug] Client: ${row.display_name}, Type: ${row.subsidy_type}, Key: ${key}, Latest:`, latest);
                 const rateText = latest.rate || '-';
                 const feesText = latest.fees_received || '-';
                 const statusText = latest.status || 'Pending';
@@ -986,7 +984,7 @@
                 else if (feesNum > 0) feeClass = 'bg-amber-50 text-amber-700 border-amber-100';
 
                 // Pending calculation
-                const master = globalSubsidyChecklistsCache[(row.subsidy_type || '').toUpperCase()] || [];
+                const master = getSubsidyMasterChecklist(row.subsidy_type);
                 const cMap = (window.globalChecklistStatusMap?.[row.client_id] || {})[row.subsidy_type] || {};
                 let pending = 0;
                 master.forEach(m => {
@@ -1001,13 +999,12 @@
                 else docsBadge = `<span class="text-red-500 font-black text-xs"><i class="fa-solid fa-circle-exclamation mr-1"></i> ${pending}</span>`;
 
                 // User Badge Logic
-                let assignment = (window.globalAssignmentsList || []).find(a => a.client_id === row.client_id && a.service_type === row.subsidy_type);
-                if (!assignment) {
-                    assignment = (window.globalAssignmentsList || []).find(a => a.client_id === row.client_id && (a.service_type === 'Startup' || a.service_type === 'Subsidy'));
-                }
+                const assignment = assignmentByClientSvc[row.client_id + '|' + row.subsidy_type]
+                    || assignmentByClientSvc[row.client_id + '|Startup']
+                    || assignmentByClientSvc[row.client_id + '|Subsidy'];
                 let userBadge = '';
                 if (assignment && assignment.maker_id) {
-                    const user = (window.globalTeamMembers || []).find(u => u.id === assignment.maker_id);
+                    const user = teamById[assignment.maker_id];
                     if (user) {
                         const firstName = user.name.split(' ')[0];
                         userBadge = `<span class="bg-emerald-50 text-emerald-700 border border-emerald-100 px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-tight shadow-sm ml-2" title="${user.name}">
@@ -1079,8 +1076,9 @@
             });
 
             cardHtml += `</div></div>`;
-            container.innerHTML += cardHtml;
+            cardsHtml.push(cardHtml);
         });
+        container.innerHTML = cardsHtml.join('');
     }
 
     async function openStartupSubsidyDrawer(clientId, clientName, subsidyType) {
@@ -1090,16 +1088,17 @@
         
         // Populate and select the type dropdown
         const typeSelect = document.getElementById('startupSubsidyTypeInput');
-        typeSelect.innerHTML = '<option value="">-- Select Category --</option>';
+        const typeOpts = ['<option value="">-- Select Category --</option>'];
         globalSubsidyCategoriesCache.forEach(cat => {
             const isSelected = (cat || '').toLowerCase() === (subsidyType || '').toLowerCase() ? 'selected' : '';
-            typeSelect.innerHTML += `<option value="${cat}" ${isSelected}>${cat}</option>`;
+            typeOpts.push(`<option value="${cat}" ${isSelected}>${cat}</option>`);
         });
-        
+
         // If the current type is not in the master categories, add it as a temporary option
         if (subsidyType && !globalSubsidyCategoriesCache.some(cat => (cat || '').toLowerCase() === subsidyType.toLowerCase())) {
-            typeSelect.innerHTML += `<option value="${subsidyType}" selected>${subsidyType} (Unsaved)</option>`;
+            typeOpts.push(`<option value="${subsidyType}" selected>${subsidyType} (Unsaved)</option>`);
         }
+        typeSelect.innerHTML = typeOpts.join('');
         typeSelect.disabled = true;
         document.getElementById('startupSubsidyRemarkInput').value = '';
 
@@ -1150,18 +1149,17 @@
         const key = makeStartupSubsidyKey(activeStartupSubsidyContext.clientId, activeStartupSubsidyContext.subsidyType);
         const logs = globalStartupsSubsidyHistoryMap[key] || [];
 
-        tl.innerHTML = '';
         if (!logs || logs.length === 0) {
             tl.innerHTML = '<div class="text-sm text-gray-400 py-2">No history found for this subsidy yet.</div>';
             return;
         }
 
-        logs.forEach(log => {
+        tl.innerHTML = logs.map(log => {
             const d = new Date(log.timestamp).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
             const t = new Date(log.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
             const followupText = log.next_followup_date ? new Date(log.next_followup_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
 
-            tl.innerHTML += `
+            return `
             <div class="bg-white rounded-xl border border-gray-200/80 p-3 shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-2 text-xs border-l-4 border-l-indigo-400">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="font-bold text-slate-500">${d} ${t}</span>
@@ -1176,7 +1174,7 @@
                     ${log.remark ? `"${log.remark}"` : 'No remark'}
                 </div>
             </div>`;
-        });
+        }).join('');
     }
 
     let activeAddSubsidyClientId = null;
@@ -1188,14 +1186,28 @@
 
         const dropdown = document.getElementById('newSubsidyCategoryDropdown');
         dropdown.innerHTML = '<option value="">-- Select Category --</option>';
-        globalSubsidyCategoriesCache.forEach(cat => {
-            dropdown.innerHTML += `<option value="${cat}">${cat}</option>`;
-        });
+        // Startup page shows only startup/subsidy categories: AUDIT_* categories belong to the Audit module
+        globalSubsidyCategoriesCache
+            .filter(cat => !String(cat).toUpperCase().startsWith('AUDIT_'))
+            .forEach(cat => {
+                dropdown.innerHTML += `<option value="${cat}">${cat}</option>`;
+            });
         dropdown.innerHTML += '<option value="OTHERS">-- OTHERS (Type Manually) --</option>';
 
         document.getElementById('otherSubsidyInputContainer').classList.add('hidden');
         document.getElementById('newSubsidyCustomName').value = '';
+        const periodEl = document.getElementById('newSubsidyPeriod');
+        if (periodEl) periodEl.value = '';
         document.getElementById('addSubsidyTypeModal').classList.remove('hidden');
+    }
+
+    // Checklist for a case: exact name first, else its base category ("LEASE RENTAL (JUL-DEC 2026)" -> "LEASE RENTAL")
+    function getSubsidyMasterChecklist(type) {
+        const cache = window.globalSubsidyChecklistsCache || {};
+        const t = String(type || '').toUpperCase().trim();
+        if (cache[t] && cache[t].length) return cache[t];
+        const base = t.replace(/\s*\([^)]*\)\s*$/, '').trim();
+        return cache[base] || [];
     }
 
     function handleNewSubsidyDropdownChange(val) {
@@ -1221,6 +1233,25 @@
 
         if (!type) return showToast("Please select or type a subsidy name.");
         type = type.toUpperCase();
+
+        // Same assistance can recur for a client (e.g. Lease Rental Jan-Jun, then Jul-Dec).
+        // Each period is its own case, so the period goes into the case name.
+        const periodEl = document.getElementById('newSubsidyPeriod');
+        const period = (periodEl ? periodEl.value : '').trim().replace(/[()]/g, '').toUpperCase();
+        if (period) type = `${type} (${period})`;
+
+        const { data: existingRows, error: existErr } = await supabaseClient
+            .from('client_subsidies')
+            .select('id')
+            .eq('client_id', activeAddSubsidyClientId)
+            .eq('subsidy_name', type)
+            .limit(1);
+        if (existErr) return showToast('Error checking existing cases: ' + existErr.message);
+        if (existingRows && existingRows.length) {
+            return showToast(period
+                ? `"${type}" already exists for this client. Use a different period.`
+                : `"${type}" already exists for this client. To add it again for another period, fill the "Period" field (e.g. JUL-DEC 2026).`);
+        }
 
         const note = `${getStartupSubsidyTypeEventTag()} ${JSON.stringify({
             action: 'add',
@@ -1369,7 +1400,7 @@
             status: status,
             remark: remark,
             next_followup_date: nextFollowupDate || null
-        }));
+        }).select('id'));
 
         // 2. Task log insert
         dbPromises.push(supabaseClient.from('task_logs').insert([{
@@ -1401,13 +1432,43 @@
             }
         }
 
-        // Close drawer and show alert instantly
+        // Update only this case in memory and redraw the table.
+        // (Before, every save re-downloaded the whole app's data via globalRefresh, which made saving feel slow.)
+        const ctxClientId = activeStartupSubsidyContext.clientId;
+        const savedKey = makeStartupSubsidyKey(ctxClientId, typedSubsidyType);
+        const upsertRows = dbResults[0] && dbResults[0].data;
+        const savedId = rowId || (Array.isArray(upsertRows) && upsertRows[0] ? upsertRows[0].id : undefined);
+        const nowIso = new Date().toISOString();
+        globalStartupsSubsidyLatestMap[savedKey] = {
+            id: savedId,
+            rate: rate || '',
+            fees_received: feesReceived || '',
+            status: status || 'Pending',
+            remark: remark || '',
+            next_followup_date: nextFollowupDate || '',
+            timestamp: nowIso
+        };
+        if (!globalStartupsSubsidyHistoryMap[savedKey]) globalStartupsSubsidyHistoryMap[savedKey] = [];
+        globalStartupsSubsidyHistoryMap[savedKey].unshift({
+            rate: rate || '',
+            fees_received: feesReceived || '',
+            status: status || 'Pending',
+            remark: remark || '',
+            next_followup_date: nextFollowupDate || '',
+            timestamp: nowIso,
+            user_name: (currentUser && currentUser.name) || 'System'
+        });
+        if (!window.globalSubsidyAckTodayMap) window.globalSubsidyAckTodayMap = {};
+        window.globalSubsidyAckTodayMap[`${ctxClientId}:${typedSubsidyType}`] = true;
+        if (transferTo && Array.isArray(window.globalAssignmentsList)) {
+            window.globalAssignmentsList = window.globalAssignmentsList.filter(a => !(a.client_id === ctxClientId && a.service_type === typedSubsidyType));
+            window.globalAssignmentsList.push({ client_id: ctxClientId, service_type: typedSubsidyType, maker_id: transferTo, checker_id: null });
+            if (typeof globalAssignmentsList !== 'undefined') { try { globalAssignmentsList = window.globalAssignmentsList; } catch (e) {} }
+        }
+
         closeStartupSubsidyDrawer();
         showToast('Update saved successfully!');
-
-        // Run full cache load quietly in the background with scroll preservation
-        if (typeof globalRefresh === 'function') globalRefresh();
-        else loadStartupsSubsidyData();
+        renderStartupsSubsidyTable();
     }
 
     async function deleteStartupSubsidyCase() {
@@ -6212,7 +6273,7 @@
         if (!container) return;
 
         // 1. Get the global checklist for this category
-        const masterList = globalSubsidyChecklistsCache[catName.toUpperCase()] || [];
+        const masterList = getSubsidyMasterChecklist(catName);
         if (masterList.length === 0) {
             container.innerHTML = '<div class="text-center py-4 text-slate-300 italic text-xs">No documents configured for this category.</div>';
             progressEl.innerText = '0/0 Collected';
@@ -6223,7 +6284,7 @@
         const statusMap = (window.globalChecklistStatusMap?.[clientId]?.[catName]) || {};
 
         let completedCount = 0;
-        container.innerHTML = '';
+        const itemsHtml = [];
 
         masterList.forEach(item => {
             const docName = item["Document Name"] || item["doc"] || "Unnamed Document";
@@ -6235,7 +6296,7 @@
             const reqClass = req.toLowerCase() === 'mandatory' ? 'text-red-500 bg-red-50 border-red-100' : 'text-slate-400 bg-slate-50 border-slate-100';
             const safeDocName = docName.replace(/'/g, "\\'").replace(/"/g, '&quot;');
 
-            container.innerHTML += `
+            itemsHtml.push(`
             <div class="flex items-center gap-3 p-3 bg-white border border-slate-100 rounded-xl hover:border-indigo-200 transition group cursor-pointer" onclick="toggleSubsidyChecklistItem('${clientId}', '${catName}', '${safeDocName}', !${isDone})">
                 <div class="w-6 h-6 rounded-lg border-2 flex items-center justify-center transition-all ${isDone ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-200 group-hover:border-indigo-300'}">
                     ${isDone ? '<i class="fa-solid fa-check text-[10px]"></i>' : ''}
@@ -6244,8 +6305,9 @@
                     <div class="text-[13px] font-black ${isDone ? 'text-slate-400 line-through' : 'text-slate-700'} truncate" title="${docName}">${docName}</div>
                     <span class="text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full border ${reqClass} whitespace-nowrap shrink-0 shadow-sm">${req}</span>
                 </div>
-            </div>`;
+            </div>`);
         });
+        container.innerHTML = itemsHtml.join('');
 
         progressEl.innerText = `${completedCount}/${masterList.length} Collected`;
     }
@@ -6288,7 +6350,7 @@
     window.checkAllMandatoryDocs = async function() {
         if (!activeStartupSubsidyContext) return;
         const { clientId, subsidyType } = activeStartupSubsidyContext;
-        const masterList = globalSubsidyChecklistsCache[subsidyType.toUpperCase()] || [];
+        const masterList = getSubsidyMasterChecklist(subsidyType);
         const statusMap = (window.globalChecklistStatusMap?.[clientId]?.[subsidyType]) || {};
         
         // Find all mandatory items that are not checked yet

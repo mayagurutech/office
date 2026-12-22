@@ -788,6 +788,7 @@
         }
 
         if (clientsRes.data) {
+            window.globalCacheLoadedAt = Date.now();
             window.globalAllClientsList = clientsRes.data;
             globalClientsList = clientsRes.data.filter(c => c.is_active !== false);
             window.globalClientsList = globalClientsList;
