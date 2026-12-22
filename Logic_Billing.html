@@ -225,13 +225,25 @@
             });
 
             globalInvoicesList = invoices;
+            billDisplayAmtCache = new WeakMap();
             console.time('BillingFilterAndRender');
-            window.filterBills();
+            window.runFilterBills();
             console.timeEnd('BillingFilterAndRender');
         } catch (err) {
             showToast("Exception loading invoices: " + err.message);
         }
         console.timeEnd('BillingTotalLoad');
+    }
+
+    // Display amount (with GST) per invoice, computed once per load instead of on every keystroke.
+    let billDisplayAmtCache = new WeakMap();
+    function getBillDisplayAmt(inv) {
+        let v = billDisplayAmtCache.get(inv);
+        if (v === undefined) {
+            v = window.getGstCalculation(inv.firm_id, inv.client_id, parseFloat(inv.amount) || 0).total;
+            billDisplayAmtCache.set(inv, v);
+        }
+        return v;
     }
 
     // One shared date formatter: creating one per row (toLocaleDateString with options) cost ~1 ms each.
@@ -246,21 +258,18 @@
         return inv ? JSON.parse(JSON.stringify(inv)) : null;
     };
 
-    window.renderBillsTable = function(invoices) {
-        const tbody = document.getElementById('billing-table-body'); tbody.innerHTML = '';
-        if (!invoices || invoices.length === 0) { tbody.innerHTML = '<tr><td colspan="7" class="text-center py-8 text-gray-500">No invoices found.</td></tr>'; document.getElementById('total-unbilled').innerText = '₹0'; return; }
-        let totalInvoiced = 0;
+    // Only the first rows are drawn; "Show more" draws the next batch. Drawing every bill
+    // (1,500+) on each search keystroke was what made the page feel slow.
+    const BILL_RENDER_BATCH = 200;
+    let billsRenderedCount = 0;
+
+    function buildBillRowsHtml(invoices) {
         const htmlRows = [];
         invoices.forEach(inv => {
             try {
                 const dateStr = billDateFormatter.format(new Date(inv.generated_date || inv.created_at || new Date()));
                 const isCancelled = inv.status === 'Cancelled';
-                
-                const baseAmt = parseFloat(inv.amount) || 0;
-                const calc = window.getGstCalculation(inv.firm_id, inv.client_id, baseAmt);
-                const displayAmt = calc.total;
-
-                if (!isCancelled) totalInvoiced += displayAmt;
+                const displayAmt = getBillDisplayAmt(inv);
                 const rowStyle = isCancelled ? 'opacity-60 bg-gray-50' : 'hover:bg-gray-50 transition';
                 let billNoDisplay = isCancelled ? `<span class="line-through text-gray-400">${inv.bill_number || 'N/A'}</span> <span class="text-red-500 text-xs font-bold bg-red-50 px-2 py-0.5 rounded ml-2">CANCELLED</span>` : `<span class="font-bold text-gray-800">${inv.bill_number || 'N/A'}</span>`;
                 if (!isCancelled && displayAmt < 0) {
@@ -275,13 +284,46 @@
                 console.error("Error rendering invoice:", e);
             }
         });
-        tbody.innerHTML = htmlRows.join('');
+        return htmlRows.join('');
+    }
+
+    function billShowMoreRowHtml(total) {
+        const remaining = total - billsRenderedCount;
+        if (remaining <= 0) return '';
+        return `<tr id="bill-show-more-row"><td colspan="7" class="text-center py-4"><button onclick="showMoreBills()" class="bg-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white border border-indigo-200 px-4 py-2 rounded-lg text-xs font-bold transition shadow-sm">Show more (${remaining} more bills)</button></td></tr>`;
+    }
+
+    window.showMoreBills = function() {
+        const list = window.currentVisibleBills || [];
+        const tbody = document.getElementById('billing-table-body');
+        const moreRow = document.getElementById('bill-show-more-row');
+        if (moreRow) moreRow.remove();
+        const next = list.slice(billsRenderedCount, billsRenderedCount + BILL_RENDER_BATCH);
+        billsRenderedCount += next.length;
+        tbody.insertAdjacentHTML('beforeend', buildBillRowsHtml(next) + billShowMoreRowHtml(list.length));
+    };
+
+    window.renderBillsTable = function(invoices) {
+        const tbody = document.getElementById('billing-table-body');
+        if (!invoices || invoices.length === 0) { tbody.innerHTML = '<tr><td colspan="7" class="text-center py-8 text-gray-500">No invoices found.</td></tr>'; window.currentVisibleBills = []; billsRenderedCount = 0; document.getElementById('total-unbilled').innerText = '₹0'; window.updateBillBulkBar(); return; }
+        let totalInvoiced = 0;
+        invoices.forEach(inv => { if (inv.status !== 'Cancelled') totalInvoiced += getBillDisplayAmt(inv); });
+        const first = invoices.slice(0, BILL_RENDER_BATCH);
+        billsRenderedCount = first.length;
+        tbody.innerHTML = buildBillRowsHtml(first) + billShowMoreRowHtml(invoices.length);
         window.currentVisibleBills = invoices;
         window.updateBillBulkBar();
         document.getElementById('total-unbilled').innerText = '₹' + totalInvoiced.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     }
 
+    // Typing in the search/filter boxes waits for a short pause before filtering, instead of on every key.
+    let filterBillsTimer = null;
     window.filterBills = function() {
+        clearTimeout(filterBillsTimer);
+        filterBillsTimer = setTimeout(window.runFilterBills, 200);
+    };
+
+    window.runFilterBills = function() {
         const globalQuery = document.getElementById('billSearchInput').value.toLowerCase();
         const noQuery = document.getElementById('filterBillNo').value.toLowerCase();
         const clientQuery = document.getElementById('filterClientName').value.toLowerCase();
@@ -305,9 +347,7 @@
             const d = new Date(inv.generated_date || inv.created_at);
             
             // Check inclusive/exclusive display amount matching the filter
-            const baseAmt = parseFloat(inv.amount) || 0;
-            const calc = window.getGstCalculation(inv.firm_id, inv.client_id, baseAmt);
-            const displayAmt = calc.total;
+            const displayAmt = getBillDisplayAmt(inv);
             const amount = displayAmt ? displayAmt.toString() : '';
 
             // Global search checks bill no or client name
