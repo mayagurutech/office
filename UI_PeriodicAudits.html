@@ -2,10 +2,10 @@
 <!-- Separate from the annual Audit Status page (view-audits), which is left untouched. -->
 <style>
 /* Keep the title an h1: the theme in Index.html makes a dark card of any block holding "div > div > h2". */
-#view-periodic-audits,#paRemindModal{--ink:#17302a;--mute:#48605a;--line:#d3e0da;--soft:#e9f0ed;--in:#0b7359;--gr:#064635;--grb:#d5f0e3;--f:#5fcb9f;--am:#5f3700;--amb:#ffeab8;--af:#ffc64a;--vi:#6a3fd0;--vib:#f0eaff;--re:#c2410c;color:var(--ink)}
+#view-periodic-audits,#paRemindModal,#paMonthDrawer{--ink:#17302a;--mute:#48605a;--line:#d3e0da;--rule:#bccfc7;--soft:#e9f0ed;--in:#0b7359;--gr:#064635;--grb:#d5f0e3;--f:#5fcb9f;--am:#5f3700;--amb:#ffeab8;--af:#ffc64a;--vi:#6a3fd0;--vib:#f0eaff;--re:#c2410c;color:var(--ink)}
 #view-periodic-audits{background:#fff;font-size:15px;line-height:1.45}
 #view-periodic-audits button{font-weight:500}
-#view-periodic-audits :focus-visible,#paRemindModal :focus-visible{outline:2px solid var(--in);outline-offset:2px}
+#view-periodic-audits :focus-visible,#paRemindModal :focus-visible,#paMonthDrawer :focus-visible{outline:2px solid var(--in);outline-offset:2px}
 .pa-wrap{container-type:inline-size;background:#fff;min-height:100%;padding-bottom:90px}
 .pa-in{padding-inline:28px}
 .pa-head{background:#d5f0e3;padding-block:24px 22px}
@@ -26,11 +26,15 @@
 .pa-tiles [aria-pressed=true]{background:var(--in)}.pa-tiles [aria-pressed=true] b,.pa-tiles [aria-pressed=true] span{color:#fff}
 .pa-key{display:flex;flex-wrap:wrap;gap:6px 20px;padding-top:16px;font-size:14px;color:var(--mute)}
 .pa-key span:before{content:'';display:inline-block;width:26px;height:13px;border-radius:7px;margin-right:7px;vertical-align:-1px;background:var(--c)}
-.pa-cols,.pa-row{display:grid;grid-template-columns:minmax(0,2.2fr) 112px repeat(var(--n),minmax(0,1fr)) 146px;gap:6px;align-items:center}
-.pa-cols{padding:16px 0 8px;font-size:14px;color:var(--mute)}
+.pa-cols,.pa-row{display:grid;grid-template-columns:minmax(0,2.2fr) 122px repeat(var(--n),minmax(0,1fr)) 146px;gap:6px;align-items:center}
+.pa-cols{margin-top:16px;font-size:14px;color:var(--mute);border-bottom:1px solid var(--rule)}.pa-cols span{padding:4px 0 8px}
 .pa-tpl{font-weight:500;padding-top:22px}
-.pa-row{padding:7px 0;cursor:pointer}
-.pa-nm{text-align:left;font-size:16px;line-height:1.3}.pa-row:hover .pa-nm{color:var(--in)}
+.pa-row{cursor:pointer;border-bottom:1px solid var(--line)}
+/* one unbroken line between the names and the boxes */
+.pa-cols>:first-child,.pa-row>:first-child{align-self:stretch;border-right:1px solid var(--rule);padding-right:12px}
+.pa-row>:first-child{display:flex;flex-direction:column;justify-content:center;padding-block:10px}
+.pa-cols>:nth-child(2),.pa-row>.pa-till{padding-left:10px}.pa-row .pa-cell{margin-block:8px}
+.pa-nm{text-align:left;font-size:16px;line-height:1.3}#view-periodic-audits .pa-nm{font-weight:600}.pa-row:hover .pa-nm{color:var(--in)}
 .pa-sub{color:var(--mute);font-size:14px}.pa-red{color:var(--re);font-weight:500}
 .pa-till{font-weight:500;font-size:21px;line-height:1.15}.pa-till small,.pa-cell small{display:block;font-size:13px;font-weight:400;line-height:1.35}
 .pa-areas{display:contents}
@@ -57,6 +61,7 @@
 .pa-track button{border-radius:12px;min-height:44px;font-size:14px;background:var(--soft);color:var(--mute);transition:transform .15s}
 #view-periodic-audits .pa-track button{font-weight:400}.pa-track .g{background:var(--grb);color:var(--gr)}.pa-area.client .pa-track .g{background:var(--amb);color:var(--am)}.pa-track .f{background:var(--f);color:var(--gr)}
 .pa-track button:hover:not(:disabled){transform:translateY(-3px)}.pa-track button:disabled{opacity:.55;cursor:default}
+.pa-track button{position:relative}.pa-track .n:after{content:'';position:absolute;top:5px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--vi)}
 .pa-side{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}.pa-side .pa-btn,.pa-ask .pa-btn{font-size:14px;padding:0 14px}
 .pa-ask{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}.pa-ask>span{width:116px;color:var(--am)}
 .pa-ask input{flex:1 1 220px;height:44px;border-radius:14px;background:var(--amb);padding:0 14px;font-size:15px}
@@ -66,8 +71,20 @@
 .pa-empty{padding:56px 0;text-align:center;color:var(--mute)}
 #paUndo{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:30px;padding:3px 10px 3px 20px;gap:12px;align-items:center;z-index:40;width:max-content;max-width:calc(100% - 32px)}
 #paUndo:not(.hidden){display:flex}#paUndo button{min-height:42px;padding:0 10px;text-decoration:underline;text-underline-offset:3px}
+.pa-dr{background:#fff;width:100%;max-width:440px;height:100%;display:flex;flex-direction:column;font-size:15px;line-height:1.45}
+@keyframes pa-in{from{transform:translateX(40px);opacity:0}}@media(prefers-reduced-motion:no-preference){.pa-dr{animation:pa-in .22s ease-out}}
+.pa-dr-h{background:var(--in);color:#fff;padding:18px 22px;display:flex;justify-content:space-between;gap:12px;align-items:start}.pa-dr-h p{font-size:14px;opacity:.95}.pa-dr-h h3{font-size:22px;font-weight:600;line-height:1.25}
+.pa-dr-h button{width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.16);flex:none}.pa-dr-h button:hover{background:rgba(255,255,255,.28)}
+.pa-dr-b{flex:1;overflow-y:auto;padding:18px 22px;display:grid;gap:18px;align-content:start}
+.pa-dr-s{border-radius:16px;padding:12px 16px;background:var(--soft)}.pa-dr-s.done{background:var(--grb);color:var(--gr)}.pa-dr-s b{display:block;font-weight:600;font-size:17px}
+.pa-dr label,.pa-dr h4{display:block;font-weight:600;font-size:14px;margin-bottom:6px}.pa-dr textarea{width:100%;border:1px solid var(--rule);border-radius:14px;padding:10px 14px;font-size:15px;resize:vertical;display:block}
+.pa-dr-q{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--amb);color:var(--am);border-radius:14px;padding:8px 8px 8px 14px;margin-bottom:8px}.pa-dr-q button{background:var(--f);color:var(--gr);min-height:36px;padding:0 14px;font-size:14px;border-radius:18px;font-weight:500}
+.pa-dr-l{border-left:2px solid var(--line);padding-left:14px;display:grid;gap:12px}.pa-dr-l .now{color:var(--vi);font-weight:600}
+.pa-dr ul{list-style:disc;padding-left:20px;color:var(--mute)}
+.pa-dr-f{border-top:1px solid var(--line);padding:14px 22px;display:flex;gap:10px}.pa-dr-f button{flex:1;font-weight:600;padding:0 10px}
 @container (max-width:900px){
- .pa-in{padding-inline:16px}.pa-cols{display:none}.pa-row{grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;border-bottom:1px solid var(--line);padding:18px 0}
+ .pa-in{padding-inline:16px}.pa-cols{display:none}.pa-row{grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;border-bottom-color:var(--rule);padding:18px 0}
+ .pa-row>:first-child{border:0;padding:0}.pa-row>.pa-till{padding:0}.pa-row .pa-cell{margin:0}
  .pa-row .pa-till{text-align:right}.pa-areas{display:grid;grid-column:1/-1;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}.pa-cell em{display:block}.pa-row>.pa-btn{grid-column:1/-1}
  .pa-tiles{display:flex;overflow-x:auto;margin-inline:-16px;padding:3px 16px}.pa-tiles button{flex:0 0 146px;padding:11px 15px}
  .pa-open{padding:14px 14px 8px}.pa-area{grid-template-columns:minmax(0,1fr)}.pa-track{grid-template-columns:repeat(6,minmax(0,1fr))}.pa-side{justify-content:flex-start}.pa-ask{grid-column:1}
@@ -96,6 +113,25 @@
     </div>
 </div>
 <div id="paUndo" class="hidden" role="status"><span id="paUndoText"></span><button onclick="paUndoLast()">Undo</button></div>
+</div>
+
+<!-- ==================== MONTH UPDATE DRAWER (one area, one month) ==================== -->
+<div id="paMonthDrawer" class="hidden fixed inset-0 z-50 bg-slate-900/60 flex justify-end" onclick="if (event.target === this) paCloseMonth()">
+    <div class="pa-dr shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="paMonthTitle">
+        <div class="pa-dr-h">
+            <div><p id="paMonthClient"></p><h3 id="paMonthTitle"></h3></div>
+            <button onclick="paCloseMonth()" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="pa-dr-b os-scroll">
+            <div id="paMonthStatus"></div>
+            <div><label for="paMonthRemark">Remark</label><textarea id="paMonthRemark" rows="3" placeholder="E.g. Two cash deposits still to be matched"></textarea></div>
+            <div><label for="paMonthAsk">Pending from client</label><div id="paMonthAsks"></div><textarea id="paMonthAsk" rows="2" placeholder="E.g. Bill for payment of 45,000 on 12 April"></textarea>
+                <p class="pa-sub" style="margin-top:6px">It turns the box yellow and goes into the WhatsApp reminder.</p></div>
+            <div id="paMonthPoints"></div>
+            <div><h4>History</h4><div id="paMonthLog"></div></div>
+        </div>
+        <div class="pa-dr-f"><button class="pa-btn" onclick="paSaveMonth(false)">Save update</button><button class="pa-btn" id="paMonthDone" onclick="paSaveMonth(true)"></button></div>
+    </div>
 </div>
 
 <!-- ==================== REMIND CLIENT MODAL ==================== -->

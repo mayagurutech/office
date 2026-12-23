@@ -25,7 +25,8 @@
         open: null,           // engagement id unfolded in the list
         order: null,          // ids as listed; kept while working so rows do not jump
         details: new Set(),   // areas whose "what to check" is open
-        logs: {},             // engagement id -> recent updates
+        logs: {},             // engagement id -> updates, newest first
+        month: null,          // open month drawer: { e, area, m }
         undo: null,
         saving: Promise.resolve(),
         loadSeq: 0,
@@ -299,7 +300,7 @@
             if (a.not_needed) return `<div class="pa-area"><h4>${paEsc(n)}</h4><p class="pa-sub">Not needed for this client</p><div class="pa-side"><button class="pa-btn" data-pa="need" ${d}>Add this area</button></div></div>`;
             const left = paLeft(e, a);
             const points = tpl.items.filter(i => (i.section || 'General') === n);
-            const track = PA_M.slice(1).map((m, j) => `<button class="${j < a.done_till ? 'f' : j < target ? 'g' : ''}" data-pa="till" data-m="${j + 1}" ${d} ${j + 1 > closed ? 'disabled' : ''} aria-label="${paEsc(n)}, ${m}${j < a.done_till ? ', done' : ''}">${m}</button>`).join('');
+            const track = PA_M.slice(1).map((m, j) => `<button class="${j < a.done_till ? 'f' : j < target ? 'g' : ''}${(paState.logs[e.id] || []).some(x => x.remark && x.area === n && x.month === j + 1) ? ' n' : ''}" data-pa="month" data-m="${j + 1}" ${d} ${j + 1 > closed ? 'disabled' : ''} aria-label="${paEsc(n)}, ${m}${j < a.done_till ? ', done' : ''}">${m}</button>`).join('');
             const row = (label, id, attrs, value, ph, act, btn) => `<div class="pa-ask"><span>${label}</span><input id="${id}" ${attrs} value="${paEsc(value)}" placeholder="${ph}" aria-label="${paEsc(n)}: ${label}"><button class="pa-btn" data-pa="${act}" ${attrs}>${btn}</button></div>`;
             return `<div class="pa-area ${paKind(e, a)}">
                 <div><h4>${paEsc(n)}</h4><details data-area="${paEsc(n)}" ${paState.details.has(n) ? 'open' : ''}><summary>What to check</summary><ul>${points.map(p => `<li>${paEsc(p.item)}${p.guidance ? `. ${paEsc(p.guidance)}` : ''}</li>`).join('')}</ul></details></div>
@@ -317,21 +318,22 @@
             <div class="pa-sum"><p>Audit done till<b>${PA_M[paDone(e)]}</b></p><p>Should be done till<b>${target ? PA_M[target] : 'Not due'}</b></p><p>Reviewed till<b>${PA_M[e.reviewed_till]}</b></p>
                 <label>Owner<select id="paOwner" data-e="${e.id}">${opt('', 'No owner', e.assigned_to || '')}${(globalTeamMembers || []).map(u => opt(u.id, u.name, e.assigned_to)).join('')}</select></label>
                 <label>How often<select id="paFreq" data-e="${e.id}">${Object.entries(PA_EVERY).map(([v, t]) => opt(v, t, e.frequency)).join('')}</select></label></div>
-            <p class="pa-sub" style="padding-bottom:12px">Click a month to mark an area done till that month. Click the last green month again to step back.</p>
+            <p class="pa-sub" style="padding-bottom:12px">Click a month to update it: mark it done, write a remark or note what the client has to send. A purple dot means it has a remark.</p>
             ${areas}
             ${once.length ? `<div class="pa-once"><h4>Once a year</h4>${once.map(i => `<label><input type="checkbox" id="paOnce-${i.id}" data-once="${i.id}" data-e="${e.id}" ${e.once_done?.[i.id] ? 'checked' : ''}>${paEsc(i.item)}</label>`).join('')}</div>` : ''}
-            <div class="pa-once" style="margin-top:12px"><h4>Recent updates</h4><div class="pa-sub">${!log ? 'Loading...' : log.length ? log.slice(0, 8).map(l => `<p>${paEsc(l.note)} <span style="opacity:.8">(${paEsc(paUserName(l.user_id) || 'Office')}, ${paAgo(l.created_at)})</span></p>`).join('') : 'No updates yet.'}</div></div>
+            <div class="pa-once" style="margin-top:12px"><h4>Recent updates</h4><div class="pa-sub">${!log ? 'Loading...' : log.length ? log.slice(0, 8).map(l => `<p>${paEsc(l.note)}${l.remark ? `: ${paEsc(l.remark)}` : ''} <span style="opacity:.8">(${paEsc(paUserName(l.user_id) || 'Office')}, ${paAgo(l.created_at)})</span></p>`).join('') : 'No updates yet.'}</div></div>
             <div class="pa-foot"><button data-pa="profile" data-e="${e.id}">Client profile</button><button data-pa="export" data-e="${e.id}">Export to Excel</button><button data-pa="archive" data-e="${e.id}">${e.is_archived ? 'Restore' : 'Archive'}</button><button class="pa-del" data-pa="remove" data-e="${e.id}">Remove audit</button></div>
         </div>`;
     }
 
     async function paLoadLog(id) {
-        const { data, error } = await supabaseClient.from('periodic_audit_log').select('user_id, note, created_at').eq('engagement_id', id).order('created_at', { ascending: false }).limit(8);
+        const { data, error } = await supabaseClient.from('periodic_audit_log').select('user_id, note, area, month, remark, created_at').eq('engagement_id', id).order('created_at', { ascending: false }).limit(500);
         if (error) console.error('Periodic audit log:', error);
         if (paState.logs[id]) return; // something was logged while this was loading
         paState.logs[id] = data || [];
         // Leave the screen alone while someone is typing; the next redraw shows the log.
         if (paState.open === id && document.activeElement?.tagName !== 'INPUT') paDraw();
+        if (paState.month?.e === id) paDrawMonth();
     }
 
     // ---------- SAVING ----------
@@ -339,19 +341,23 @@
     const paDiffer = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
 
     // Shows the change at once and saves it behind; `edit` changes the audit in place.
-    function paChange(id, note, edit, delayDraw) {
+    // `about` says which area and month it is for, with an optional remark.
+    function paChange(id, note, edit, delayDraw, about) {
         const e = paEng(id);
         if (!e) return;
         const before = paSnapshot(e);
         edit(e);
         const after = paSnapshot(e);
-        if (!paDiffer(before, after)) return;
+        if (!paDiffer(before, after)) {
+            if (about?.remark) { paSave(id, before, after, note, about); paDraw(); }
+            return;
+        }
         paState.undo = { id, before, after, note };
         document.getElementById('paUndoText').innerText = note;
         document.getElementById('paUndo').classList.remove('hidden');
         clearTimeout(paState.undoTimer);
         paState.undoTimer = setTimeout(paHideUndo, 7000);
-        paSave(id, before, after, note);
+        paSave(id, before, after, note, about);
         // A redraw between mouse down and up would swallow the click that ended the typing.
         if (delayDraw) setTimeout(() => paDraw(), 250); else paDraw();
     }
@@ -374,10 +380,10 @@
     }
 
     // Writes only what differs between two snapshots, one save after another.
-    function paSave(id, before, after, note) {
+    function paSave(id, before, after, note, about) {
         const me = currentUser?.id || null;
         const e = paEng(id);
-        const log = { engagement_id: id, user_id: me, note, created_at: new Date().toISOString() };
+        const log = { engagement_id: id, user_id: me, note, created_at: new Date().toISOString(), area: about?.area || paAreaNames(paTemplate(e.template_id)).find(n => note.startsWith(n + ':')) || null, month: about?.month || null, remark: about?.remark || null };
         if (paState.logs[id]) paState.logs[id].unshift(log);
         const run = async () => {
             if (window.ensureStaffSession && !(await window.ensureStaffSession())) throw new Error('please log in again');
@@ -399,11 +405,12 @@
             const fields = PA_ENG_FIELDS.filter(f => paDiffer(before.fields[f], after.fields[f]));
             if (fields.length) ok(await supabaseClient.from('periodic_audit_engagements').update(Object.fromEntries(fields.map(f => [f, after.fields[f]]))).eq('id', id).select('id').single());
             const l = await supabaseClient.from('periodic_audit_log').insert(log);
+            if (l.error && log.remark) throw l.error; // a remark must never be lost silently
             if (l.error) console.error('Periodic audit log:', l.error);
         };
         paState.saving = paState.saving.then(run).catch(err => {
             console.error('Periodic audit save:', err);
-            showToast(`Could not save "${note}" for ${paClientName(e?.client_id)}: ${err.message || err}`, 'error');
+            showToast(`Could not save "${note}${log.remark ? ': ' + log.remark : ''}" for ${paClientName(e?.client_id)}: ${err.message || err}`, 'error');
             setTimeout(loadPeriodicAuditsData, 0); // show what is really stored
         });
     }
@@ -438,15 +445,7 @@
             sel.focus();
             try { sel.showPicker(); } catch (_) { /* the focused list is enough */ }
         },
-        till: d => {
-            const e = paEng(d.e), a = paAreaRow(e, d.area), m = Number(d.m), till = a.done_till === m ? m - 1 : m;
-            if (paFloor(e, till) < e.reviewed_till && !confirm(`This audit is reviewed till ${PA_M[e.reviewed_till]}. Moving ${d.area} back to ${PA_M[till]} means it must be reviewed again. Continue?`)) return;
-            paChange(d.e, `${d.area}: ${till ? 'done till ' + PA_M[till] : 'not started'}`, x => {
-                const arrived = till >= paTarget(x);
-                paEditArea(x, d.area, { done_till: till, received_at: null, ...(a.asked_at && arrived ? { asked_at: null, ask_text: null } : {}) });
-                if (till < a.done_till) paCapReview(x, till);
-            });
-        },
+        month: d => paOpenMonth(d.e, d.area, Number(d.m)),
         ask: d => paChange(d.e, `${d.area}: asked the client`, e => { paEditArea(e, d.area, { asked_at: new Date().toISOString(), ask_text: null, received_at: null }); e.reminded_at = null; }),
         got: d => paChange(d.e, `${d.area}: received from the client`, e => paEditArea(e, d.area, { asked_at: null, ask_text: null, received_at: new Date().toISOString() })),
         query: d => {
@@ -497,6 +496,76 @@
             paChange(d.e, `${item.item}: ${t.checked ? 'done' : 'not done'}`, e => { e.once_done = { ...e.once_done, [d.once]: t.checked }; });
         } else if (d.q) paChange(d.e, `${d.area} query: ${t.value.trim()}`, e => { const q = e.queries.find(x => x.id === d.q); if (q) q.question = t.value.trim(); }, true);
         else if (d.area) paChange(d.e, `${d.area}, asked for: ${t.value.trim()}`, e => paEditArea(e, d.area, { ask_text: t.value.trim() || null }), true);
+    });
+
+    // ---------- MONTH DRAWER ----------
+    function paOpenMonth(id, area, m) {
+        const e = paEng(id);
+        paState.month = { e: id, area, m };
+        document.getElementById('paMonthClient').innerText = paClientName(e.client_id);
+        document.getElementById('paMonthTitle').innerText = `${area}, ${PA_M[m]} ${paYear(e, m)}`;
+        document.getElementById('paMonthRemark').value = '';
+        document.getElementById('paMonthAsk').value = '';
+        const points = paTemplate(e.template_id).items.filter(i => (i.section || 'General') === area);
+        document.getElementById('paMonthPoints').innerHTML = `<h4>What to check</h4><ul>${points.map(p => `<li>${paEsc(p.item)}${p.guidance ? `. ${paEsc(p.guidance)}` : ''}</li>`).join('')}</ul>`;
+        paDrawMonth();
+        document.getElementById('paMonthDrawer').classList.remove('hidden');
+        document.getElementById('paMonthRemark').focus({ preventScroll: true });
+    }
+
+    // Redraws everything except what is being typed.
+    function paDrawMonth() {
+        const { e: id, area, m } = paState.month, e = paEng(id), a = paAreaRow(e, area), done = a.done_till >= m;
+        document.getElementById('paMonthStatus').innerHTML = `<div class="pa-dr-s ${done ? 'done' : ''}"><b>${done ? 'Done' : 'Not done yet'}</b>${paEsc(area)} is ${a.done_till ? 'done till ' + PA_M[a.done_till] : 'not started'}.${!done && a.done_till + 1 < m ? ` Marking ${PA_M[m]} done also covers ${PA_M[a.done_till + 1]}${a.done_till + 2 < m ? ' to ' + PA_M[m - 1] : ''}.` : ''}</div>`;
+        document.getElementById('paMonthAsks').innerHTML = paQueries(e, area).filter(q => q.month === m).map(q =>
+            `<div class="pa-dr-q"><span>${paEsc(q.question || 'Query')} <small>(${paAgo(q.created_at)})</small></span><button onclick="paAnswerMonth('${q.id}')">Answered</button></div>`).join('');
+        const btn = document.getElementById('paMonthDone');
+        btn.innerText = done ? 'Mark not done' : `Mark done till ${PA_M[m]}`;
+        btn.classList.toggle('pa-pri', !done);
+        const log = paState.logs[id], rows = (log || []).filter(x => x.area === area);
+        document.getElementById('paMonthLog').innerHTML = !log ? '<p class="pa-sub">Loading...</p>' : rows.length ? `<div class="pa-dr-l">${rows.map(x =>
+            `<div><p class="${x.month === m ? 'now' : ''}">${paEsc(x.note)}</p>${x.remark ? `<p>${paEsc(x.remark)}</p>` : ''}<p class="pa-sub">${paEsc(paUserName(x.user_id) || 'Office')}, ${new Date(x.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p></div>`).join('')}</div>` : `<p class="pa-sub">No updates for ${paEsc(area)} yet.</p>`;
+    }
+
+    function paAnswerMonth(q) {
+        paActions.answered({ e: paState.month.e, area: paState.month.area, q });
+        paDrawMonth();
+    }
+
+    function paCloseMonth(force) {
+        const typed = ['paMonthRemark', 'paMonthAsk'].some(x => document.getElementById(x).value.trim());
+        if (!force && typed && !confirm('Close without saving what you typed?')) return;
+        document.getElementById('paMonthDrawer').classList.add('hidden');
+        const { e, area, m } = paState.month || {};
+        paState.month = null;
+        document.querySelector(`#view-periodic-audits [data-pa="month"][data-e="${e}"][data-area="${CSS.escape(area || '')}"][data-m="${m}"]`)?.focus({ preventScroll: true });
+    }
+
+    // Saves the remark and the client request; `toggle` also changes done / not done.
+    function paSaveMonth(toggle) {
+        const { e: id, area, m } = paState.month, e = paEng(id), a = paAreaRow(e, area);
+        const remark = document.getElementById('paMonthRemark').value.trim(), ask = document.getElementById('paMonthAsk').value.trim();
+        if (!toggle && !remark && !ask) return showToast('Write a remark or what is pending from the client.', 'warning');
+        const till = !toggle ? a.done_till : a.done_till >= m ? m - 1 : m;
+        if (paFloor(e, till) < e.reviewed_till && till < a.done_till && !confirm(`This audit is reviewed till ${PA_M[e.reviewed_till]}. Moving ${area} back to ${PA_M[till]} means it must be reviewed again. Continue?`)) return;
+        const did = [toggle ? (till ? 'done till ' + PA_M[till] : 'not started') : '', ask ? `asked client for ${PA_M[m]} (${ask})` : ''].filter(Boolean);
+        const note = `${area}: ${did.join(', ') || 'remark for ' + PA_M[m]}`;
+        paChange(id, note, x => {
+            if (toggle) {
+                const arrived = till >= paTarget(x);
+                paEditArea(x, area, { done_till: till, received_at: null, ...(a.asked_at && arrived ? { asked_at: null, ask_text: null } : {}) });
+                if (till < a.done_till) paCapReview(x, till);
+            }
+            if (ask) {
+                x.queries.push({ id: crypto.randomUUID(), engagement_id: id, area, month: m, question: ask, created_by: currentUser?.id || null, created_at: new Date().toISOString() });
+                x.reminded_at = null;
+            }
+        }, false, { area, month: m, remark });
+        paCloseMonth(true);
+    }
+
+    document.addEventListener('keydown', ev => {
+        if (ev.key === 'Escape' && paState.month) paCloseMonth();
     });
 
     // ---------- WHATSAPP REMINDER ----------
