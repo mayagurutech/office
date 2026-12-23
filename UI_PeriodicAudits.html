@@ -1,15 +1,16 @@
 <!-- ==================== PERIODIC AUDITS (ongoing: each area is "done till" a month) ==================== -->
 <!-- Separate from the annual Audit Status page (view-audits), which is left untouched. -->
 <style>
-#view-periodic-audits,#paRemindModal{--ink:#17302a;--mute:#5c716a;--line:#e3ece8;--soft:#f1f6f4;--in:#0b7359;--gr:#0a5f49;--grb:#e2f6ed;--f:#93dfc0;--am:#7d4a00;--amb:#fff3d6;--af:#ffd77e;--vi:#6a3fd0;--vib:#f0eaff;--re:#c2410c;color:var(--ink)}
+/* Keep the title an h1: the theme in Index.html makes a dark card of any block holding "div > div > h2". */
+#view-periodic-audits,#paRemindModal{--ink:#17302a;--mute:#48605a;--line:#d3e0da;--soft:#e9f0ed;--in:#0b7359;--gr:#064635;--grb:#d5f0e3;--f:#5fcb9f;--am:#5f3700;--amb:#ffeab8;--af:#ffc64a;--vi:#6a3fd0;--vib:#f0eaff;--re:#c2410c;color:var(--ink)}
 #view-periodic-audits{background:#fff;font-size:15px;line-height:1.45}
 #view-periodic-audits button{font-weight:500}
 #view-periodic-audits :focus-visible,#paRemindModal :focus-visible{outline:2px solid var(--in);outline-offset:2px}
-.pa-wrap{container-type:inline-size;padding-bottom:90px}
+.pa-wrap{container-type:inline-size;background:#fff;min-height:100%;padding-bottom:90px}
 .pa-in{padding-inline:28px}
-.pa-head{background:#e6f7f0;padding-block:24px 22px}
+.pa-head{background:#d5f0e3;padding-block:24px 22px}
 .pa-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px}
-.pa-bar h2{flex:1 1 200px;font-size:28px;line-height:1.1;font-weight:500;letter-spacing:-.02em}
+.pa-bar h1{flex:1 1 200px;font-size:28px;line-height:1.1;font-weight:500;letter-spacing:-.02em}
 .pa-bar input,.pa-bar select{background:#fff;border-radius:22px;height:44px;padding:0 16px;font-size:15px;outline-color:var(--in)}
 .pa-bar input{flex:1 1 150px;max-width:230px}
 .pa-btn{border-radius:22px;min-height:44px;padding:0 18px;background:var(--soft);white-space:nowrap;transition:background .15s}
@@ -34,6 +35,7 @@
 .pa-till{font-weight:500;font-size:21px;line-height:1.15}.pa-till small,.pa-cell small{display:block;font-size:13px;font-weight:400;line-height:1.35}
 .pa-areas{display:contents}
 .pa-cell{position:relative;overflow:hidden;isolation:isolate;border-radius:15px;padding:9px 12px;min-height:60px;align-self:stretch;font-weight:500;line-height:1.3;background:var(--grb);color:var(--gr);transition:transform .18s}
+.pa-cell{box-shadow:inset 0 0 0 1px rgba(6,70,53,.16)}
 .pa-cell:before{content:'';position:absolute;z-index:-1;inset:0 auto 0 0;width:var(--w,0%);background:var(--f)}
 .pa-cell.client{background:var(--amb);color:var(--am)}.pa-cell.client:before{background:var(--af)}
 .pa-cell.off{background:var(--soft);color:var(--mute)}.pa-cell em{display:none;font-style:normal;font-size:13px}
@@ -76,7 +78,7 @@
 <div class="pa-wrap">
     <div class="pa-head pa-in">
         <div class="pa-bar">
-            <h2>Periodic Audits</h2>
+            <h1>Periodic Audits</h1>
             <input type="search" id="paSearchInput" oninput="paRenderList()" placeholder="Search client" aria-label="Search client">
             <select id="paAssignFilter" onchange="paRenderList()" aria-label="Whose audits"></select>
             <select id="paFyFilter" onchange="loadPeriodicAuditsData()" aria-label="Financial year">
