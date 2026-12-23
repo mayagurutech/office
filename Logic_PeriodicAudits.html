@@ -352,7 +352,7 @@
             if (about?.remark) { paSave(id, before, after, note, about); paDraw(); }
             return;
         }
-        paState.undo = { id, before, after, note };
+        paState.undo = { id, before, after, note, about };
         document.getElementById('paUndoText').innerText = note;
         document.getElementById('paUndo').classList.remove('hidden');
         clearTimeout(paState.undoTimer);
@@ -375,7 +375,7 @@
         // Only an admin can put a review back.
         if (!paIsAdmin() && back.fields.reviewed_till > now.fields.reviewed_till) ['reviewed_till', 'reviewed_by', 'reviewed_at', 'reported_till'].forEach(f => { back.fields[f] = now.fields[f]; });
         Object.assign(e, structuredClone(back.fields), { areas: back.areas, queries: back.queries });
-        paSave(u.id, now, back, 'Undone: ' + u.note);
+        paSave(u.id, now, back, 'Undone: ' + u.note, u.about && { area: u.about.area, month: u.about.month });
         paDraw();
     }
 
@@ -383,7 +383,7 @@
     function paSave(id, before, after, note, about) {
         const me = currentUser?.id || null;
         const e = paEng(id);
-        const log = { engagement_id: id, user_id: me, note, created_at: new Date().toISOString(), area: about?.area || paAreaNames(paTemplate(e.template_id)).find(n => note.startsWith(n + ':')) || null, month: about?.month || null, remark: about?.remark || null };
+        const log = { engagement_id: id, user_id: me, note, created_at: new Date().toISOString(), area: about?.area || paAreaNames(paTemplate(e.template_id)).find(n => note.replace(/^Undone: /, '').startsWith(n + ':')) || null, month: about?.month || null, remark: about?.remark || null };
         if (paState.logs[id]) paState.logs[id].unshift(log);
         const run = async () => {
             if (window.ensureStaffSession && !(await window.ensureStaffSession())) throw new Error('please log in again');
@@ -449,13 +449,14 @@
         ask: d => paChange(d.e, `${d.area}: asked the client`, e => { paEditArea(e, d.area, { asked_at: new Date().toISOString(), ask_text: null, received_at: null }); e.reminded_at = null; }),
         got: d => paChange(d.e, `${d.area}: received from the client`, e => paEditArea(e, d.area, { asked_at: null, ask_text: null, received_at: new Date().toISOString() })),
         query: d => {
+            const month = Math.max(1, paAreaRow(paEng(d.e), d.area).done_till);
             const q = { id: crypto.randomUUID(), engagement_id: d.e, area: d.area, question: '', created_by: currentUser?.id || null, created_at: new Date().toISOString() };
-            paChange(d.e, `${d.area}: query added`, e => { e.queries.push({ ...q, month: Math.max(1, paAreaRow(e, d.area).done_till) }); e.reminded_at = null; });
+            paChange(d.e, `${d.area}: query added`, e => { e.queries.push({ ...q, month }); e.reminded_at = null; }, false, { area: d.area, month });
             document.getElementById('paQ-' + q.id)?.focus();
         },
         answered: d => {
             const q = paEng(d.e).queries.find(x => x.id === d.q);
-            paChange(d.e, `${d.area}: query answered${q?.question ? ' (' + q.question + ')' : ''}`, e => { e.queries = e.queries.filter(x => x.id !== d.q); });
+            paChange(d.e, `${d.area}: query answered${q?.question ? ' (' + q.question + ')' : ''}`, e => { e.queries = e.queries.filter(x => x.id !== d.q); }, false, { area: d.area, month: q?.month });
         },
         need: d => {
             const e = paEng(d.e);
@@ -494,7 +495,7 @@
         else if (d.once) {
             const item = paTemplate(paEng(d.e).template_id).items.find(i => i.id === d.once);
             paChange(d.e, `${item.item}: ${t.checked ? 'done' : 'not done'}`, e => { e.once_done = { ...e.once_done, [d.once]: t.checked }; });
-        } else if (d.q) paChange(d.e, `${d.area} query: ${t.value.trim()}`, e => { const q = e.queries.find(x => x.id === d.q); if (q) q.question = t.value.trim(); }, true);
+        } else if (d.q) paChange(d.e, `${d.area} query: ${t.value.trim()}`, e => { const q = e.queries.find(x => x.id === d.q); if (q) q.question = t.value.trim(); }, true, { area: d.area, month: paEng(d.e).queries.find(x => x.id === d.q)?.month });
         else if (d.area) paChange(d.e, `${d.area}, asked for: ${t.value.trim()}`, e => paEditArea(e, d.area, { ask_text: t.value.trim() || null }), true);
     });
 
@@ -522,9 +523,15 @@
         const btn = document.getElementById('paMonthDone');
         btn.innerText = done ? 'Mark not done' : `Mark done till ${PA_M[m]}`;
         btn.classList.toggle('pa-pri', !done);
+        // This month first, then the rest of the area, so nothing is mixed up or hidden.
         const log = paState.logs[id], rows = (log || []).filter(x => x.area === area);
-        document.getElementById('paMonthLog').innerHTML = !log ? '<p class="pa-sub">Loading...</p>' : rows.length ? `<div class="pa-dr-l">${rows.map(x =>
-            `<div><p class="${x.month === m ? 'now' : ''}">${paEsc(x.note)}</p>${x.remark ? `<p>${paEsc(x.remark)}</p>` : ''}<p class="pa-sub">${paEsc(paUserName(x.user_id) || 'Office')}, ${new Date(x.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p></div>`).join('')}</div>` : `<p class="pa-sub">No updates for ${paEsc(area)} yet.</p>`;
+        const list = (title, some) => some.length ? `<p class="pa-dr-t">${title}</p><div class="pa-dr-l">${some.map(x => {
+            const what = x.note.replace(area + ': ', '');
+            return `<div><p>${paEsc(what.charAt(0).toUpperCase() + what.slice(1))}</p>${x.remark ? `<p class="now">${paEsc(x.remark)}</p>` : ''}<p class="pa-sub">${paEsc(paUserName(x.user_id) || 'Office')}, ${new Date(x.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p></div>`;
+        }).join('')}</div>` : '';
+        const mine = rows.filter(x => x.month === m);
+        document.getElementById('paMonthLog').innerHTML = !log ? '<p class="pa-sub">Loading...</p>'
+            : (list(PA_M[m], mine) || `<p class="pa-sub">No updates for ${PA_M[m]} yet.</p>`) + list(`Other updates in ${paEsc(area)}`, rows.filter(x => x.month !== m));
     }
 
     function paAnswerMonth(q) {
