@@ -1,22 +1,35 @@
 <script>
     // ==========================================
     // MODULE: PERIODIC AUDITS
-    // Internal quarterly / monthly / half-yearly financial audits.
-    // Lives in its own tables (periodic_audit_*) so the annual Audit Status page is untouched.
+    // Ongoing internal audits. A checklist's sections are the "areas" (Bank, Sales, GST ...), and each
+    // area is done till a month. Tables: vps/sql/004_periodic_audit_done_till.sql.
+    // Separate from the annual Audit Status page.
     // ==========================================
 
-    const PA_ITEM_STATUSES = ['Pending', 'Done', 'Query', 'N/A'];
-    const PA_FREQ_LABELS = { quarterly: 'Quarterly', monthly: 'Monthly', half_yearly: 'Half-Yearly' };
-    const PA_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    // Months are numbered inside the financial year: 0 = nothing done, 1 = Apr ... 12 = Mar.
+    const PA_M = ['None', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
+    const PA_STEP = { monthly: 1, quarterly: 3, half_yearly: 6 };
+    const PA_EVERY = { monthly: 'Every month', quarterly: 'Every quarter', half_yearly: 'Every half year' };
+    const PA_GRACE_DAYS = 15;            // work for a finished quarter is due 15 days after it ends
+    const PA_ONCE = 'Once a year';       // section shown as yearly ticks
+    const PA_REPORT = 'Report';          // section covered by the "report sent" step
+    const PA_ASK = { bank: 'Bank statement', sales: 'Sales bills', purchase: 'Purchase bills', expenses: 'Expense bills', gst: 'GST data', tds: 'TDS challans', payroll: 'PF and ESIC challans' };
+    const PA_ENG_FIELDS = ['assigned_to', 'frequency', 'reviewed_till', 'reviewed_by', 'reviewed_at', 'reported_till', 'reminded_at', 'once_done'];
+    const PA_AREA_FIELDS = ['done_till', 'not_needed', 'asked_at', 'ask_text', 'received_at'];
 
     const paState = {
         fy: 'FY_2026_27',
         templates: [],
-        engagements: [],
-        periodsByEng: {},     // engagement_id -> { period -> period row }
-        itemCounts: {},       // engagement_id -> { period -> { done, query, touched } }
-        drawer: null,         // { eng, period, items: { 'period|item_id' -> row } }
-        itemFilter: 'all',
+        engagements: [],      // each: row + areas {name -> row} + queries [open rows]
+        tab: 'all',
+        open: null,           // engagement id unfolded in the list
+        order: null,          // ids as listed; kept while working so rows do not jump
+        details: new Set(),   // areas whose "what to check" is open
+        logs: {},             // engagement id -> recent updates
+        undo: null,
+        saving: Promise.resolve(),
+        loadSeq: 0,
+        remind: null,
         upload: null,
         addSelected: new Set()
     };
@@ -25,58 +38,20 @@
         return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
-    function paToday() {
-        const d = new Date();
-        d.setHours(0, 0, 0, 0);
-        return d;
-    }
-
-    function paParseDate(s) {
-        if (!s) return null;
-        const [y, m, d] = s.split('-').map(Number);
-        return new Date(y, m - 1, d);
-    }
-
-    function paFmtDate(s) {
-        const d = typeof s === 'string' ? paParseDate(s) : s;
-        if (!d) return '';
-        return `${d.getDate()} ${PA_MONTHS[d.getMonth()]}`;
-    }
-
     function paFyLabel(fy) {
         return (fy || '').replace(/^FY_(\d{4})_(\d{2})$/, 'FY $1-$2');
-    }
-
-    // Periods of an Indian financial year (April–March) for a frequency.
-    function paGetPeriods(frequency, fy) {
-        const startYear = parseInt((fy || '').split('_')[1], 10) || new Date().getFullYear();
-        const make = (key, label, sm, em) => {
-            const start = new Date(startYear, sm, 1);
-            const end = new Date(startYear, em + 1, 0);
-            const long = sm === em
-                ? `${PA_MONTHS[start.getMonth()]} ${start.getFullYear()}`
-                : `${PA_MONTHS[start.getMonth()]} ${start.getFullYear()} – ${PA_MONTHS[end.getMonth()]} ${end.getFullYear()}`;
-            return { key, label, long, start, end };
-        };
-        if (frequency === 'monthly') {
-            return Array.from({ length: 12 }, (_, i) => {
-                const m = 3 + i; // April = month index 3
-                const key = 'M' + String((m % 12) + 1).padStart(2, '0');
-                return make(key, PA_MONTHS[m % 12], m, m);
-            });
-        }
-        if (frequency === 'half_yearly') {
-            return [make('H1', 'H1', 3, 8), make('H2', 'H2', 9, 14)];
-        }
-        return [make('Q1', 'Q1', 3, 5), make('Q2', 'Q2', 6, 8), make('Q3', 'Q3', 9, 11), make('Q4', 'Q4', 12, 14)];
     }
 
     function paTemplate(id) {
         return paState.templates.find(t => t.id === id);
     }
 
+    function paEng(id) {
+        return paState.engagements.find(e => e.id === id);
+    }
+
     function paClientName(clientId) {
-        const c = (window.globalClientsList || []).find(x => x.client_id === clientId);
+        const c = (window.globalAllClientsList || window.globalClientsList || []).find(x => x.client_id === clientId);
         return c ? c.display_name : 'Unknown client';
     }
 
@@ -85,552 +60,515 @@
         return u ? u.name : '';
     }
 
-    // Derived state of one period of one engagement.
-    function paPeriodInfo(eng, p) {
-        const row = (paState.periodsByEng[eng.id] || {})[p.key] || {};
-        const total = (paTemplate(eng.template_id)?.items || []).length;
-        const counts = (paState.itemCounts[eng.id] || {})[p.key] || { done: 0, query: 0, touched: 0 };
-        const status = row.status || 'Not Started';
-        const today = paToday();
-        const due = paParseDate(row.due_date);
-        const completed = status === 'Completed';
-        const ended = p.end < today;
-        const running = p.start <= today && !ended;
-        const overdue = !completed && due && due < today;
-        const weekAhead = new Date(today); weekAhead.setDate(weekAhead.getDate() + 7);
-        const dueSoon = !completed && due && due >= today && due <= weekAhead;
-        return {
-            ...p, row, status, total, counts, due, completed, ended, running, overdue, dueSoon,
-            pending: ended && !completed,
-            noDue: !completed && !due && (ended || running)
-        };
+    function paIsAdmin() {
+        return !!currentUser && (currentUser.role === 'Admin' || currentUser.name === 'Mayank');
     }
 
-    // The period that most needs attention: earliest ended-but-incomplete, else the running one.
-    function paFocusPeriod(infos) {
-        return infos.find(i => i.pending) || infos.find(i => i.running) || infos.find(i => !i.completed) || infos[infos.length - 1];
+    const paPlural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
+
+    function paDaysSince(ts) {
+        const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+        return Math.max(0, Math.round((day(new Date()) - day(new Date(ts))) / 86400000));
+    }
+
+    const paAgo = ts => { const n = paDaysSince(ts); return n ? paPlural(n, 'day') + ' ago' : 'today'; };
+
+    // ---------- WHERE THE WORK STANDS ----------
+    // Last month of the year that ended at least graceDays ago.
+    function paClosed(fy, graceDays) {
+        const startYear = parseInt((fy || '').split('_')[1], 10);
+        const d = new Date();
+        d.setDate(d.getDate() - (graceDays || 0));
+        let m = 0;
+        while (m < 12 && new Date(startYear, 4 + m, 1) <= d) m++;
+        return m;
+    }
+
+    const paFloor = (e, m) => Math.floor(m / PA_STEP[e.frequency]) * PA_STEP[e.frequency];
+    const paTarget = e => paFloor(e, paClosed(e.fy, PA_GRACE_DAYS));
+
+    // Areas of a checklist, in checklist order.
+    function paAreaNames(tpl) {
+        return [...new Set((tpl?.items || []).map(i => i.section || 'General'))].filter(s => s !== PA_ONCE && s !== PA_REPORT);
+    }
+
+    function paAreaRow(e, name) {
+        return { done_till: 0, not_needed: false, asked_at: null, ask_text: null, received_at: null, updated_at: null, ...e.areas[name], name };
+    }
+
+    const paAreas = e => paAreaNames(paTemplate(e.template_id)).map(n => paAreaRow(e, n)).filter(a => !a.not_needed);
+    const paDone = e => { const a = paAreas(e); return a.length ? Math.min(...a.map(x => x.done_till)) : 0; };
+    const paLeft = (e, a) => Math.max(0, paTarget(e) - a.done_till);
+    const paQueries = (e, name) => e.queries.filter(q => q.area === name);
+    const paKind = (e, a) => a.asked_at || paQueries(e, a.name).length ? 'client' : paLeft(e, a) ? 'staff' : 'done';
+    const paYear = (e, m) => parseInt(e.fy.split('_')[1], 10) + (m > 9 ? 1 : 0);
+
+    function paAskText(e, a) {
+        if (a.ask_text) return a.ask_text;
+        const from = Math.min(12, a.done_till + 1);
+        const to = Math.max(from, paTarget(e));
+        const what = PA_ASK[a.name.toLowerCase()] || a.name + ' details';
+        return `${what} for ${from === to ? '' : PA_M[from] + (paYear(e, from) !== paYear(e, to) ? ' ' + paYear(e, from) : '') + ' to '}${PA_M[to]} ${paYear(e, to)}`;
+    }
+
+    // Everything we are waiting for from the client, oldest first.
+    function paAsks(e) {
+        return paAreas(e).flatMap(a => [
+            ...(a.asked_at ? [{ text: paAskText(e, a), at: a.asked_at }] : []),
+            ...paQueries(e, a.name).map(q => ({ text: q.question || 'Query in ' + a.name, at: q.created_at, query: true }))
+        ]).sort((x, y) => new Date(x.at) - new Date(y.at));
+    }
+
+    const paWork = e => paAreas(e).filter(a => paLeft(e, a) && !a.asked_at);
+
+    // A review covers full cycles only and stops before a month that still has an open query.
+    function paReviewable(e) {
+        const names = new Set(paAreas(e).map(a => a.name));
+        const beforeQuery = Math.min(12, ...e.queries.filter(q => names.has(q.area)).map(q => q.month - 1));
+        return paFloor(e, Math.min(paDone(e), beforeQuery));
+    }
+    const paCanReview = e => paReviewable(e) > e.reviewed_till;
+    const paReportDue = e => e.reported_till < e.reviewed_till;
+
+    const PA_TABS = {
+        all: ['All clients', () => true],
+        late: ['Behind', e => paDone(e) < paTarget(e)],
+        client: ['Waiting on client', e => paAsks(e).length > 0],
+        staff: ['With staff', e => paWork(e).length > 0 || paReportDue(e)],
+        review: ['For review', paCanReview]
+    };
+
+    // The one next step for a client: who holds it, why, and the button that does it.
+    function paNext(e) {
+        const asks = paAsks(e), work = paWork(e), who = paUserName(e.assigned_to) || 'Staff';
+        const reminded = e.reminded_at ? paDaysSince(e.reminded_at) : null;
+        const review = paReviewable(e);
+        if (!e.assigned_to) return { k: 'staff', title: 'Choose who will do this audit', why: 'Nobody is assigned yet.', btn: 'Assign owner', act: 'owner' };
+        if (paCanReview(e) && (paIsAdmin() || (!asks.length && !work.length))) return {
+            k: 'review', title: `Review the audit till ${PA_M[review]}`,
+            why: `Everything is checked till ${PA_M[review]}. ${e.reviewed_till ? 'Last reviewed till ' + PA_M[e.reviewed_till] + '.' : 'Not reviewed yet.'}`,
+            btn: paIsAdmin() ? `Sign off till ${PA_M[review]}` : '', act: 'sign'
+        };
+        if (paReportDue(e)) return { k: 'staff', title: `Send the report till ${PA_M[e.reviewed_till]}`, why: `Signed off. ${who} has to send the report to the client.`, btn: 'Mark report sent', act: 'sent' };
+        if (asks.length && !(reminded !== null && reminded < 3 && work.length)) return {
+            k: 'client', title: reminded === 0 ? 'Wait for the client to reply' : 'Remind the client on WhatsApp',
+            why: `${paPlural(asks.length, 'thing')} pending with the client. ${reminded !== null ? 'Last reminded ' + paAgo(e.reminded_at) + '.' : 'Oldest was asked ' + paAgo(asks[0].at) + '.'}`,
+            btn: reminded === null ? 'Remind client' : 'Remind again', act: 'remind'
+        };
+        if (work.length) {
+            const last = work.map(a => a.updated_at).filter(Boolean).sort().pop();
+            return {
+                k: 'staff', title: `${who} to finish ${work.map(a => a.name).join(', ')} till ${PA_M[paTarget(e)]}`,
+                why: (last ? `Last update ${paAgo(last)}.` : 'Not started yet.') + (asks.length ? ` Client was reminded ${paAgo(e.reminded_at)}.` : ''),
+                btn: 'Update', act: 'open'
+            };
+        }
+        return { k: 'done', title: 'Nothing is pending', why: paTarget(e) ? `Up to date till ${PA_M[paTarget(e)]}.` : 'Nothing is due yet this year.', btn: '', act: '' };
     }
 
     // ---------- LOAD ----------
     async function loadPeriodicAuditsData() {
         const container = document.getElementById('pa-list-container');
-        if (container) container.innerHTML = '<div class="text-center p-8 text-slate-500"><i class="fa-solid fa-spinner fa-spin text-2xl mb-2"></i><br>Loading periodic audits...</div>';
-
+        const seq = ++paState.loadSeq;
         paState.fy = document.getElementById('paFyFilter')?.value || 'FY_2026_27';
+        if (container && !paState.engagements.length) container.innerHTML = '<p class="pa-empty">Loading periodic audits...</p>';
         try {
+            await paState.saving;
             if (!window.globalClientsList || window.globalClientsList.length === 0) await refreshGlobalCache();
             await fetchTeamMembers();
-
-            const [tplRes, engRes] = await Promise.all([
+            const fy = paState.fy;
+            const child = (table, cols) => fetchAllRows((from, to) => {
+                let q = supabaseClient.from(table).select(cols + ', periodic_audit_engagements!inner(fy)').eq('periodic_audit_engagements.fy', fy);
+                if (table === 'periodic_audit_queries') q = q.is('answered_at', null).order('created_at').order('id');
+                else q = q.order('engagement_id').order('area');
+                return q.range(from, to);
+            });
+            const [tpl, eng, areas, queries] = await Promise.all([
                 supabaseClient.from('periodic_audit_templates').select('*').order('name'),
-                supabaseClient.from('periodic_audit_engagements').select('*').eq('fy', paState.fy)
+                supabaseClient.from('periodic_audit_engagements').select('*').eq('fy', fy),
+                child('periodic_audit_areas', 'engagement_id, area, done_till, not_needed, asked_at, ask_text, received_at, updated_by, updated_at'),
+                child('periodic_audit_queries', 'id, engagement_id, area, month, question, created_by, created_at')
             ]);
-            if (tplRes.error) throw tplRes.error;
-            if (engRes.error) throw engRes.error;
-            paState.templates = tplRes.data || [];
-            paState.engagements = engRes.data || [];
+            for (const r of [tpl, eng, areas, queries]) if (r.error) throw r.error;
+            if (seq !== paState.loadSeq) return; // a newer load (another year) took over
 
-            const [perRes, itemRes] = await Promise.all([
-                fetchAllRows((from, to) => supabaseClient
-                    .from('periodic_audit_periods')
-                    .select('*, periodic_audit_engagements!inner(fy)')
-                    .eq('periodic_audit_engagements.fy', paState.fy)
-                    .order('id')
-                    .range(from, to)),
-                fetchAllRows((from, to) => supabaseClient
-                    .from('periodic_audit_item_status')
-                    .select('engagement_id, period, item_id, status, periodic_audit_engagements!inner(fy)')
-                    .eq('periodic_audit_engagements.fy', paState.fy)
-                    .order('id')
-                    .range(from, to))
-            ]);
-            if (perRes.error) throw perRes.error;
-            if (itemRes.error) throw itemRes.error;
-
-            paState.periodsByEng = {};
-            (perRes.data || []).forEach(r => {
-                delete r.periodic_audit_engagements;
-                (paState.periodsByEng[r.engagement_id] = paState.periodsByEng[r.engagement_id] || {})[r.period] = r;
-            });
-
-            paState.itemCounts = {};
-            const validIds = {};
-            paState.engagements.forEach(e => {
-                validIds[e.id] = new Set((paTemplate(e.template_id)?.items || []).map(i => i.id));
-            });
-            (itemRes.data || []).forEach(r => {
-                if (!validIds[r.engagement_id] || !validIds[r.engagement_id].has(r.item_id)) return; // item removed from checklist
-                const byP = (paState.itemCounts[r.engagement_id] = paState.itemCounts[r.engagement_id] || {});
-                const c = (byP[r.period] = byP[r.period] || { done: 0, query: 0, touched: 0 });
-                if (r.status === 'Done' || r.status === 'N/A') c.done++;
-                if (r.status === 'Query') c.query++;
-                if (r.status !== 'Pending') c.touched++;
-            });
-
-            paPopulateTemplateFilter();
+            paState.templates = tpl.data || [];
+            paState.engagements = (eng.data || []).map(e => ({ ...e, areas: {}, queries: [] }));
+            const byId = Object.fromEntries(paState.engagements.map(e => [e.id, e]));
+            areas.data.forEach(({ periodic_audit_engagements, ...r }) => { if (byId[r.engagement_id]) byId[r.engagement_id].areas[r.area] = r; });
+            queries.data.forEach(({ periodic_audit_engagements, ...r }) => { if (byId[r.engagement_id]) byId[r.engagement_id].queries.push(r); });
+            if (!byId[paState.open]) paState.open = null;
+            paState.logs = {};
+            paHideUndo();
+            paFillOwnerFilter();
             paRenderList();
+            if (paState.open) paLoadLog(paState.open);
         } catch (err) {
+            if (seq !== paState.loadSeq) return;
             console.error('Error loading periodic audits:', err);
-            if (container) container.innerHTML = `<div class="text-center p-8 text-rose-600 font-bold bg-rose-50 rounded-2xl border border-rose-100">Could not load periodic audits: ${paEsc(err.message || err)}</div>`;
+            if (container) container.innerHTML = `<p class="pa-empty pa-red">Could not load periodic audits: ${paEsc(err.message || err)}</p>`;
         }
     }
 
-    function paPopulateTemplateFilter() {
-        const sel = document.getElementById('paTemplateFilter');
-        if (!sel) return;
-        const saved = sel.value;
-        sel.innerHTML = '<option value="">All Checklists</option>' + paState.templates.map(t => `<option value="${t.id}">${paEsc(t.name)}</option>`).join('');
-        if (paState.templates.some(t => t.id === saved)) sel.value = saved;
+    function paFillOwnerFilter() {
+        const sel = document.getElementById('paAssignFilter');
+        const saved = sel.value || 'all';
+        sel.innerHTML = '<option value="all">Everyone</option><option value="mine">My audits</option><option value="none">No owner</option>'
+            + (globalTeamMembers || []).filter(u => paState.engagements.some(e => e.assigned_to === u.id)).map(u => `<option value="${u.id}">${paEsc(u.name)}</option>`).join('')
+            + '<option value="archived">Archived</option>';
+        sel.value = saved;
+        if (sel.selectedIndex < 0) sel.value = 'all';
     }
 
     // ---------- LIST ----------
-    function paSetStatusFilter(v) {
-        const sel = document.getElementById('paStatusFilter');
-        if (sel) sel.value = v;
-        paRenderList();
+    // Filters, sorts and draws. Called by the search box, the filters and the global search.
+    function paRenderList() {
+        paState.order = null;
+        paDraw(true);
     }
 
-    function paRenderList() {
+    function paDraw(fresh) {
         const container = document.getElementById('pa-list-container');
         if (!container) return;
+        const active = document.activeElement;
+        const focusSel = !container.contains(active) ? '' : active.id ? '#' + CSS.escape(active.id)
+            : active.dataset.pa ? (active.classList.contains('pa-nm') ? '.pa-nm' : '') + Object.entries(active.dataset).map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join('') : '';
 
-        const assign = document.getElementById('paAssignFilter')?.value || 'all';
-        const tplFilter = document.getElementById('paTemplateFilter')?.value || '';
-        const statusFilter = document.getElementById('paStatusFilter')?.value || 'all';
-        const search = (document.getElementById('paSearchInput')?.value || '').toLowerCase().trim();
-
-        const rows = paState.engagements.map(eng => {
-            const infos = paGetPeriods(eng.frequency, eng.fy).map(p => paPeriodInfo(eng, p));
-            return { eng, infos, focus: paFocusPeriod(infos), name: paClientName(eng.client_id) };
+        const who = document.getElementById('paAssignFilter').value || 'all';
+        const search = (document.getElementById('paSearchInput').value || '').toLowerCase().trim();
+        const base = paState.engagements.filter(e => {
+            if (!!e.is_archived !== (who === 'archived')) return false;
+            if (who === 'mine' && e.assigned_to !== currentUser?.id) return false;
+            if (who === 'none' && e.assigned_to) return false;
+            if (!['all', 'mine', 'none', 'archived'].includes(who) && e.assigned_to !== who) return false;
+            return !search || paClientName(e.client_id).toLowerCase().includes(search);
         });
+        document.getElementById('paTiles').innerHTML = Object.entries(PA_TABS).map(([k, [label, test]]) =>
+            `<button class="${k}" data-pa="tab" data-k="${k}" aria-pressed="${paState.tab === k}"><b>${base.filter(test).length}</b><span>${label}</span></button>`).join('');
 
-        // Tiles reflect all active audits, regardless of the other filters.
-        const active = rows.filter(r => !r.eng.is_archived);
-        const countP = fn => active.reduce((s, r) => s + r.infos.filter(fn).length, 0);
-        document.getElementById('paStatActive').innerText = active.length;
-        document.getElementById('paStatPending').innerText = countP(i => i.pending);
-        document.getElementById('paStatOverdue').innerText = countP(i => i.overdue);
-        document.getElementById('paStatDueSoon').innerText = countP(i => i.dueSoon);
-        document.querySelectorAll('.pa-tile').forEach(t => {
-            t.classList.toggle('ring-2', t.dataset.filter === statusFilter);
-            t.classList.toggle('ring-emerald-400', t.dataset.filter === statusFilter);
-        });
-
-        const myId = currentUser ? currentUser.id : null;
-        let list = rows.filter(r => {
-            if (assign === 'archived') { if (!r.eng.is_archived) return false; }
-            else if (r.eng.is_archived) return false;
-            if (assign === 'mine' && r.eng.assigned_to !== myId) return false;
-            if (tplFilter && r.eng.template_id !== tplFilter) return false;
-            if (search && !r.name.toLowerCase().includes(search)) return false;
-            if (statusFilter === 'pending' && !r.infos.some(i => i.pending)) return false;
-            if (statusFilter === 'overdue' && !r.infos.some(i => i.overdue)) return false;
-            if (statusFilter === 'due_soon' && !r.infos.some(i => i.dueSoon)) return false;
-            if (statusFilter === 'no_due' && !r.infos.some(i => i.noDue)) return false;
-            if (statusFilter === 'up_to_date' && r.infos.some(i => i.pending || i.overdue)) return false;
-            return true;
-        });
-
-        // Overdue first, then most pending periods, then name.
-        list.sort((a, b) => {
-            const ao = a.infos.some(i => i.overdue) ? 1 : 0, bo = b.infos.some(i => i.overdue) ? 1 : 0;
-            if (ao !== bo) return bo - ao;
-            const ap = a.infos.filter(i => i.pending).length, bp = b.infos.filter(i => i.pending).length;
-            if (ap !== bp) return bp - ap;
-            return a.name.localeCompare(b.name);
-        });
-
-        if (paState.templates.length === 0) {
-            container.innerHTML = `
-                <div class="text-center py-14 bg-white rounded-2xl border border-dashed border-slate-200">
-                    <div class="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-4"><i class="fa-solid fa-file-excel text-2xl"></i></div>
-                    <h3 class="text-lg font-black text-slate-800">Start by uploading a checklist</h3>
-                    <p class="text-sm text-slate-500 mt-1 mb-5">Upload your periodic audit checklist from Excel, then add clients to it.</p>
-                    <button onclick="paOpenTemplatesModal()" class="bg-emerald-600 text-white px-5 py-2.5 rounded-xl font-bold hover:bg-emerald-700 transition text-sm"><i class="fa-solid fa-upload mr-2"></i>Upload Checklist</button>
-                </div>`;
+        if (!paState.order) {
+            const lag = e => Math.max(0, paTarget(e) - paDone(e));
+            paState.order = base.filter(PA_TABS[paState.tab][1])
+                .sort((a, b) => lag(b) - lag(a) || paAsks(b).length - paAsks(a).length || paClientName(a.client_id).localeCompare(paClientName(b.client_id)))
+                .map(e => e.id);
+        }
+        const rows = paState.order.map(paEng).filter(Boolean);
+        container.classList.toggle('pa-fresh', !!fresh);
+        if (!paState.templates.length) {
+            container.innerHTML = '<div class="pa-empty"><p>Upload your audit checklist from Excel to start. Its sections become the areas.</p><button class="pa-btn pa-pri" style="margin-top:14px" onclick="paOpenTemplatesModal()">Upload checklist</button></div>';
             return;
         }
-        if (list.length === 0) {
-            const msg = paState.engagements.length === 0
-                ? `No clients added for ${paFyLabel(paState.fy)} yet. Use <b>Add Clients</b> to start.`
-                : 'No audits match these filters.';
-            container.innerHTML = `<div class="text-center py-12 text-slate-400 text-sm font-bold bg-white rounded-2xl border border-dashed border-slate-200">${msg}</div>`;
+        if (!rows.length) {
+            container.innerHTML = `<p class="pa-empty">${paState.engagements.length ? 'No clients here. Try another box or clear the search.' : `No clients added for ${paFyLabel(paState.fy)} yet. Use Add clients to start.`}</p>`;
             return;
         }
-
-        container.innerHTML = list.map(r => paRenderCard(r)).join('');
-    }
-
-    function paPillClass(i) {
-        if (i.completed) return 'bg-emerald-500 text-white border-emerald-500';
-        if (i.overdue) return 'bg-rose-50 text-rose-700 border-rose-300';
-        if (i.status === 'Under Review') return 'bg-amber-50 text-amber-700 border-amber-300';
-        if (i.status === 'In Progress' || i.counts.touched > 0) return 'bg-indigo-50 text-indigo-700 border-indigo-200';
-        if (i.pending) return 'bg-amber-50 text-amber-700 border-amber-200';
-        if (i.running) return 'bg-white text-slate-700 border-slate-300';
-        return 'bg-slate-50 text-slate-400 border-dashed border-slate-200';
-    }
-
-    function paPillIcon(i) {
-        if (i.completed) return '<i class="fa-solid fa-check text-[9px]"></i>';
-        if (i.overdue) return '<i class="fa-solid fa-triangle-exclamation text-[9px]"></i>';
-        if (i.counts.query > 0) return '<i class="fa-solid fa-circle-question text-[9px]"></i>';
-        return '';
-    }
-
-    function paRenderCard(r) {
-        const { eng, infos, focus } = r;
-        const tpl = paTemplate(eng.template_id);
-        const assignee = paUserName(eng.assigned_to) || 'Unassigned';
-        const pct = focus.total ? Math.round(focus.counts.done / focus.total * 100) : 0;
-        const pendingCount = infos.filter(i => i.pending).length;
-
-        const pills = infos.map(i => {
-            const tip = `${i.long} · ${i.status}${i.row.due_date ? ' · Due ' + paFmtDate(i.row.due_date) : ''}${i.total ? ' · ' + i.counts.done + '/' + i.total : ''}`;
-            const isFocus = i.key === focus.key;
-            return `<button onclick="event.stopPropagation(); paOpenDrawer('${eng.id}', '${i.key}')" title="${paEsc(tip)}"
-                class="px-2.5 py-1 rounded-lg border text-[11px] font-black inline-flex items-center gap-1 transition hover:scale-105 ${paPillClass(i)} ${isFocus ? 'ring-2 ring-offset-1 ring-emerald-300' : ''}">${paPillIcon(i)}${i.label}</button>`;
+        const groups = paState.templates.map(t => [t, rows.filter(e => e.template_id === t.id)]).filter(g => g[1].length);
+        container.innerHTML = groups.map(([t, list]) => {
+            const names = paAreaNames(t);
+            return `<div style="--n:${names.length}">${groups.length > 1 ? `<p class="pa-tpl">${paEsc(t.name)}</p>` : ''}
+                <div class="pa-cols"><span>Client</span><span>Audit done till</span>${names.map(n => `<span>${paEsc(n)}</span>`).join('')}<span>What to do</span></div>
+                ${list.map(e => paRowHtml(e, names)).join('')}</div>`;
         }).join('');
+        if (focusSel) container.querySelector(focusSel)?.focus({ preventScroll: true });
+    }
 
-        let dueBadge = '';
-        if (focus.overdue) dueBadge = `<span class="text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md">Overdue · ${paFmtDate(focus.row.due_date)}</span>`;
-        else if (focus.row.due_date && !focus.completed) dueBadge = `<span class="text-[10px] font-black ${focus.dueSoon ? 'text-indigo-700 bg-indigo-50 border-indigo-200' : 'text-slate-600 bg-slate-50 border-slate-200'} border px-2 py-0.5 rounded-md">Due ${paFmtDate(focus.row.due_date)}</span>`;
-        else if (focus.noDue) dueBadge = `<span class="text-[10px] font-bold text-slate-400 bg-slate-50 border border-dashed border-slate-200 px-2 py-0.5 rounded-md">No due date</span>`;
+    function paRowHtml(e, names) {
+        const next = paNext(e), done = paDone(e), target = paTarget(e), lag = Math.max(0, target - done), open = paState.open === e.id;
+        const cells = names.map(n => {
+            const a = paAreaRow(e, n);
+            if (a.not_needed) return `<div class="pa-cell off"><em>${paEsc(n)}</em>–<small>Not needed</small></div>`;
+            const left = paLeft(e, a), q = paQueries(e, n).length, days = a.asked_at ? paDaysSince(a.asked_at) : 0;
+            const note = a.asked_at ? 'Asked ' + (days ? days + 'd' : 'today') : q ? paPlural(q, 'query', 'queries') : left ? left + ' left' : target || a.done_till ? 'Done' : 'Not due';
+            return `<div class="pa-cell ${paKind(e, a)}" style="--w:${target ? Math.min(100, a.done_till / target * 100) : a.done_till ? 100 : 0}%" title="${paEsc(n)} done till ${PA_M[a.done_till]}"><em>${paEsc(n)}</em>${PA_M[a.done_till]}<small>${note}</small></div>`;
+        }).join('');
+        return `<div class="pa-row" data-pa="open" data-e="${e.id}">
+                <div><button class="pa-nm" data-pa="open" data-e="${e.id}" aria-expanded="${open}">${paEsc(paClientName(e.client_id))}</button>
+                    <p class="pa-sub">${paEsc(paUserName(e.assigned_to)) || '<span class="pa-red">No owner</span>'} · ${PA_EVERY[e.frequency].toLowerCase()}</p></div>
+                <div class="pa-till">${PA_M[done]}<small class="${lag ? 'pa-red' : 'pa-sub'}">${lag ? paPlural(lag, 'month') + ' behind' : 'Up to date'}</small></div>
+                <div class="pa-areas">${cells}</div>
+                ${next.btn && !e.is_archived ? `<button class="pa-btn ${next.k} ${next.act === 'sign' ? 'pa-pri' : ''}" data-pa="${next.act}" data-e="${e.id}">${next.btn}</button>` : '<span></span>'}
+            </div>${open ? paOpenHtml(e, next) : ''}`;
+    }
 
-        return `
-            <div onclick="paOpenDrawer('${eng.id}', '${focus.key}')" class="bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-md hover:border-emerald-200 transition cursor-pointer p-4 md:p-5">
-                <div class="flex flex-col lg:flex-row lg:items-center gap-4">
-                    <div class="lg:w-1/4 min-w-0">
-                        <h4 class="font-black text-slate-800 truncate">${paEsc(r.name)}</h4>
-                        <p class="text-[11px] font-bold text-slate-400 mt-0.5 truncate">${paEsc(tpl ? tpl.name : 'Checklist removed')} · ${PA_FREQ_LABELS[eng.frequency] || eng.frequency}</p>
-                        <p class="text-[11px] font-bold text-slate-500 mt-1"><i class="fa-solid fa-user text-slate-300 mr-1"></i>${paEsc(assignee)}</p>
-                    </div>
-                    <div class="flex-1 flex flex-wrap gap-1.5">${pills}</div>
-                    <div class="lg:w-64 shrink-0">
-                        <div class="flex items-center justify-between gap-2 mb-1.5">
-                            <span class="text-xs font-black text-slate-700">${focus.label} · ${paEsc(focus.status)}</span>
-                            ${dueBadge}
-                        </div>
-                        <div class="h-2 bg-slate-100 rounded-full overflow-hidden"><div class="h-full ${focus.completed ? 'bg-emerald-500' : 'bg-indigo-500'}" style="width:${pct}%"></div></div>
-                        <div class="flex justify-between mt-1 text-[10px] font-bold text-slate-400">
-                            <span>${focus.counts.done}/${focus.total} items${focus.counts.query ? ` · <span class="text-amber-600">${focus.counts.query} queries</span>` : ''}</span>
-                            <span>${pendingCount ? `<span class="text-amber-600">${pendingCount} period${pendingCount > 1 ? 's' : ''} pending</span>` : ''}</span>
-                        </div>
-                    </div>
-                </div>
+    // ---------- ONE CLIENT, UNFOLDED IN THE LIST ----------
+    function paOpenHtml(e, next) {
+        const tpl = paTemplate(e.template_id), target = paTarget(e), closed = paClosed(e.fy, 0);
+        const opt = (v, t, s) => `<option value="${v}" ${v === s ? 'selected' : ''}>${paEsc(t)}</option>`;
+        const areas = paAreaNames(tpl).map(n => {
+            const a = paAreaRow(e, n), d = `data-e="${e.id}" data-area="${paEsc(n)}"`;
+            if (a.not_needed) return `<div class="pa-area"><h4>${paEsc(n)}</h4><p class="pa-sub">Not needed for this client</p><div class="pa-side"><button class="pa-btn" data-pa="need" ${d}>Add this area</button></div></div>`;
+            const left = paLeft(e, a);
+            const points = tpl.items.filter(i => (i.section || 'General') === n);
+            const track = PA_M.slice(1).map((m, j) => `<button class="${j < a.done_till ? 'f' : j < target ? 'g' : ''}" data-pa="till" data-m="${j + 1}" ${d} ${j + 1 > closed ? 'disabled' : ''} aria-label="${paEsc(n)}, ${m}${j < a.done_till ? ', done' : ''}">${m}</button>`).join('');
+            const row = (label, id, attrs, value, ph, act, btn) => `<div class="pa-ask"><span>${label}</span><input id="${id}" ${attrs} value="${paEsc(value)}" placeholder="${ph}" aria-label="${paEsc(n)}: ${label}"><button class="pa-btn" data-pa="${act}" ${attrs}>${btn}</button></div>`;
+            return `<div class="pa-area ${paKind(e, a)}">
+                <div><h4>${paEsc(n)}</h4><details data-area="${paEsc(n)}" ${paState.details.has(n) ? 'open' : ''}><summary>What to check</summary><ul>${points.map(p => `<li>${paEsc(p.item)}${p.guidance ? `. ${paEsc(p.guidance)}` : ''}</li>`).join('')}</ul></details></div>
+                <div><div class="pa-track" role="group" aria-label="${paEsc(n)} done till">${track}</div>
+                    <p class="pa-sub" style="margin-top:7px">${a.done_till ? 'Done till ' + PA_M[a.done_till] : 'Not started'}${left ? `, <span class="pa-red">${paPlural(left, 'month')} behind</span>` : ''}.${a.received_at ? ' Client data received, to be checked.' : ''}${a.updated_at ? ` Updated ${paAgo(a.updated_at)}${a.updated_by && paUserName(a.updated_by) ? ' by ' + paEsc(paUserName(a.updated_by)) : ''}.` : ''}</p></div>
+                <div class="pa-side">${a.asked_at || a.done_till >= closed ? '' : `<button class="pa-btn" data-pa="ask" ${d}>Ask client</button>`}${closed ? `<button class="pa-btn" data-pa="query" ${d}>Add query</button>` : ''}${a.done_till || a.asked_at || paQueries(e, n).length ? '' : `<button class="pa-btn" data-pa="unneed" ${d}>Not needed</button>`}</div>
+                ${a.asked_at ? row('Asked ' + paAgo(a.asked_at), 'paAsk-' + points[0].id, d, paAskText(e, a), 'What should the client send?', 'got', 'Received') : ''}
+                ${paQueries(e, n).map(q => row(PA_M[q.month] + ' query, ' + paAgo(q.created_at), 'paQ-' + q.id, `${d} data-q="${q.id}"`, q.question, 'What should the client explain?', 'answered', 'Answered')).join('')}
             </div>`;
+        }).join('');
+        const once = tpl.items.filter(i => i.section === PA_ONCE);
+        const log = paState.logs[e.id];
+        return `<div class="pa-open">
+            <div class="pa-next ${next.k}"><div><h3>${paEsc(next.title)}</h3><p>${paEsc(next.why)}</p></div>${next.btn && !['open', 'owner'].includes(next.act) ? `<button class="pa-btn" data-pa="${next.act}" data-e="${e.id}">${next.btn}</button>` : ''}</div>
+            <div class="pa-sum"><p>Audit done till<b>${PA_M[paDone(e)]}</b></p><p>Should be done till<b>${target ? PA_M[target] : 'Not due'}</b></p><p>Reviewed till<b>${PA_M[e.reviewed_till]}</b></p>
+                <label>Owner<select id="paOwner" data-e="${e.id}">${opt('', 'No owner', e.assigned_to || '')}${(globalTeamMembers || []).map(u => opt(u.id, u.name, e.assigned_to)).join('')}</select></label>
+                <label>How often<select id="paFreq" data-e="${e.id}">${Object.entries(PA_EVERY).map(([v, t]) => opt(v, t, e.frequency)).join('')}</select></label></div>
+            <p class="pa-sub" style="padding-bottom:12px">Click a month to mark an area done till that month. Click the last green month again to step back.</p>
+            ${areas}
+            ${once.length ? `<div class="pa-once"><h4>Once a year</h4>${once.map(i => `<label><input type="checkbox" id="paOnce-${i.id}" data-once="${i.id}" data-e="${e.id}" ${e.once_done?.[i.id] ? 'checked' : ''}>${paEsc(i.item)}</label>`).join('')}</div>` : ''}
+            <div class="pa-once" style="margin-top:12px"><h4>Recent updates</h4><div class="pa-sub">${!log ? 'Loading...' : log.length ? log.slice(0, 8).map(l => `<p>${paEsc(l.note)} <span style="opacity:.8">(${paEsc(paUserName(l.user_id) || 'Office')}, ${paAgo(l.created_at)})</span></p>`).join('') : 'No updates yet.'}</div></div>
+            <div class="pa-foot"><button data-pa="profile" data-e="${e.id}">Client profile</button><button data-pa="export" data-e="${e.id}">Export to Excel</button><button data-pa="archive" data-e="${e.id}">${e.is_archived ? 'Restore' : 'Archive'}</button><button class="pa-del" data-pa="remove" data-e="${e.id}">Remove audit</button></div>
+        </div>`;
     }
 
-    // ---------- DRAWER ----------
-    async function paOpenDrawer(engId, periodKey) {
-        const eng = paState.engagements.find(e => e.id === engId);
-        if (!eng) return;
-        paState.drawer = { eng, period: periodKey, items: {} };
-        paState.itemFilter = 'all';
-
-        document.getElementById('paDrawerOverlay').classList.remove('hidden');
-        const nameEl = document.getElementById('paDrawerClient');
-        nameEl.innerText = paClientName(eng.client_id);
-        nameEl.onclick = () => { if (typeof openUniversalClientProfile === 'function') openUniversalClientProfile(eng.client_id); };
-        const tpl = paTemplate(eng.template_id);
-        document.getElementById('paDrawerMeta').innerText = `${tpl ? tpl.name : 'Checklist removed'} · ${PA_FREQ_LABELS[eng.frequency]} · ${paFyLabel(eng.fy)}`;
-
-        const sel = document.getElementById('paDrawerAssignee');
-        sel.innerHTML = '<option value="">Unassigned</option>' + (globalTeamMembers || []).map(u => `<option value="${u.id}">${paEsc(u.name)}</option>`).join('');
-        sel.value = eng.assigned_to || '';
-
-        const archBtn = document.getElementById('paArchiveBtn');
-        archBtn.title = eng.is_archived ? 'Restore from archive' : 'Archive';
-        archBtn.innerHTML = eng.is_archived ? '<i class="fa-solid fa-box-open"></i>' : '<i class="fa-solid fa-box-archive"></i>';
-
-        document.getElementById('paChecklistContainer').innerHTML = '<div class="text-center p-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin text-xl"></i></div>';
-
-        const { data, error } = await supabaseClient
-            .from('periodic_audit_item_status')
-            .select('*')
-            .eq('engagement_id', eng.id);
-        if (error) {
-            showToast('Could not load checklist: ' + error.message, 'error');
-            return;
-        }
-        (data || []).forEach(r => { paState.drawer.items[`${r.period}|${r.item_id}`] = r; });
-        paRenderDrawer();
+    async function paLoadLog(id) {
+        const { data, error } = await supabaseClient.from('periodic_audit_log').select('user_id, note, created_at').eq('engagement_id', id).order('created_at', { ascending: false }).limit(8);
+        if (error) console.error('Periodic audit log:', error);
+        if (paState.logs[id]) return; // something was logged while this was loading
+        paState.logs[id] = data || [];
+        // Leave the screen alone while someone is typing; the next redraw shows the log.
+        if (paState.open === id && document.activeElement?.tagName !== 'INPUT') paDraw();
     }
 
-    function paCloseDrawer() {
-        document.getElementById('paDrawerOverlay').classList.add('hidden');
-        paState.drawer = null;
+    // ---------- SAVING ----------
+    const paSnapshot = e => structuredClone({ fields: Object.fromEntries(PA_ENG_FIELDS.map(f => [f, e[f] ?? null])), areas: e.areas, queries: e.queries });
+    const paDiffer = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
+
+    // Shows the change at once and saves it behind; `edit` changes the audit in place.
+    function paChange(id, note, edit, delayDraw) {
+        const e = paEng(id);
+        if (!e) return;
+        const before = paSnapshot(e);
+        edit(e);
+        const after = paSnapshot(e);
+        if (!paDiffer(before, after)) return;
+        paState.undo = { id, before, after, note };
+        document.getElementById('paUndoText').innerText = note;
+        document.getElementById('paUndo').classList.remove('hidden');
+        clearTimeout(paState.undoTimer);
+        paState.undoTimer = setTimeout(paHideUndo, 7000);
+        paSave(id, before, after, note);
+        // A redraw between mouse down and up would swallow the click that ended the typing.
+        if (delayDraw) setTimeout(() => paDraw(), 250); else paDraw();
+    }
+
+    function paHideUndo() {
+        paState.undo = null;
+        document.getElementById('paUndo')?.classList.add('hidden');
+    }
+
+    function paUndoLast() {
+        const u = paState.undo, e = u && paEng(u.id);
+        paHideUndo();
+        if (!e) return;
+        const now = paSnapshot(e), back = structuredClone(u.before);
+        // Only an admin can put a review back.
+        if (!paIsAdmin() && back.fields.reviewed_till > now.fields.reviewed_till) ['reviewed_till', 'reviewed_by', 'reviewed_at', 'reported_till'].forEach(f => { back.fields[f] = now.fields[f]; });
+        Object.assign(e, structuredClone(back.fields), { areas: back.areas, queries: back.queries });
+        paSave(u.id, now, back, 'Undone: ' + u.note);
+        paDraw();
+    }
+
+    // Writes only what differs between two snapshots, one save after another.
+    function paSave(id, before, after, note) {
+        const me = currentUser?.id || null;
+        const e = paEng(id);
+        const log = { engagement_id: id, user_id: me, note, created_at: new Date().toISOString() };
+        if (paState.logs[id]) paState.logs[id].unshift(log);
+        const run = async () => {
+            if (window.ensureStaffSession && !(await window.ensureStaffSession())) throw new Error('please log in again');
+            const ok = r => { if (r.error) throw r.error; return r; };
+            for (const area of new Set([...Object.keys(before.areas), ...Object.keys(after.areas)])) {
+                const was = before.areas[area] || { done_till: 0, not_needed: false }, now = after.areas[area] || { done_till: 0, not_needed: false };
+                const fields = PA_AREA_FIELDS.filter(f => paDiffer(was[f], now[f]));
+                if (fields.length) ok(await supabaseClient.from('periodic_audit_areas').upsert({
+                    engagement_id: id, area, ...Object.fromEntries(fields.map(f => [f, now[f] ?? null])), updated_by: me, updated_at: new Date().toISOString()
+                }, { onConflict: 'engagement_id,area' }));
+            }
+            for (const q of after.queries) {
+                const was = before.queries.find(x => x.id === q.id);
+                if (!was || paDiffer(was, q)) ok(await supabaseClient.from('periodic_audit_queries').upsert({ ...q, answered_at: null }));
+            }
+            for (const q of before.queries) if (!after.queries.some(x => x.id === q.id)) {
+                ok(await supabaseClient.from('periodic_audit_queries').update({ answered_at: new Date().toISOString() }).eq('id', q.id));
+            }
+            const fields = PA_ENG_FIELDS.filter(f => paDiffer(before.fields[f], after.fields[f]));
+            if (fields.length) ok(await supabaseClient.from('periodic_audit_engagements').update(Object.fromEntries(fields.map(f => [f, after.fields[f]]))).eq('id', id).select('id').single());
+            const l = await supabaseClient.from('periodic_audit_log').insert(log);
+            if (l.error) console.error('Periodic audit log:', l.error);
+        };
+        paState.saving = paState.saving.then(run).catch(err => {
+            console.error('Periodic audit save:', err);
+            showToast(`Could not save "${note}" for ${paClientName(e?.client_id)}: ${err.message || err}`, 'error');
+            setTimeout(loadPeriodicAuditsData, 0); // show what is really stored
+        });
+    }
+
+    function paEditArea(e, name, fields) {
+        e.areas[name] = { ...paAreaRow(e, name), ...fields, updated_by: currentUser?.id || null, updated_at: new Date().toISOString() };
+        delete e.areas[name].name;
+    }
+
+    // The database applies the same rule (periodic_audit_step_back).
+    function paCapReview(e, till) {
+        e.reviewed_till = Math.min(e.reviewed_till, paFloor(e, till));
+        e.reported_till = Math.min(e.reported_till, e.reviewed_till);
+    }
+
+    // ---------- ACTIONS ----------
+    const paActions = {
+        tab: d => { paState.tab = d.k; paState.open = null; paRenderList(); },
+        open: d => {
+            paState.open = paState.open === d.e ? null : d.e;
+            paState.details.clear();
+            paDraw(true);
+            if (!paState.open) return;
+            if (!paState.logs[d.e]) paLoadLog(d.e);
+            const root = document.getElementById('view-periodic-audits');
+            const top = root.querySelector('.pa-open').previousElementSibling.getBoundingClientRect().top - root.getBoundingClientRect().top;
+            if (top < 0 || top > root.clientHeight * 0.4) root.scrollBy({ top: top - 16, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        },
+        owner: d => {
+            if (paState.open !== d.e) paActions.open(d);
+            const sel = document.getElementById('paOwner');
+            sel.focus();
+            try { sel.showPicker(); } catch (_) { /* the focused list is enough */ }
+        },
+        till: d => {
+            const e = paEng(d.e), a = paAreaRow(e, d.area), m = Number(d.m), till = a.done_till === m ? m - 1 : m;
+            if (paFloor(e, till) < e.reviewed_till && !confirm(`This audit is reviewed till ${PA_M[e.reviewed_till]}. Moving ${d.area} back to ${PA_M[till]} means it must be reviewed again. Continue?`)) return;
+            paChange(d.e, `${d.area}: ${till ? 'done till ' + PA_M[till] : 'not started'}`, x => {
+                const arrived = till >= paTarget(x);
+                paEditArea(x, d.area, { done_till: till, received_at: null, ...(a.asked_at && arrived ? { asked_at: null, ask_text: null } : {}) });
+                if (till < a.done_till) paCapReview(x, till);
+            });
+        },
+        ask: d => paChange(d.e, `${d.area}: asked the client`, e => { paEditArea(e, d.area, { asked_at: new Date().toISOString(), ask_text: null, received_at: null }); e.reminded_at = null; }),
+        got: d => paChange(d.e, `${d.area}: received from the client`, e => paEditArea(e, d.area, { asked_at: null, ask_text: null, received_at: new Date().toISOString() })),
+        query: d => {
+            const q = { id: crypto.randomUUID(), engagement_id: d.e, area: d.area, question: '', created_by: currentUser?.id || null, created_at: new Date().toISOString() };
+            paChange(d.e, `${d.area}: query added`, e => { e.queries.push({ ...q, month: Math.max(1, paAreaRow(e, d.area).done_till) }); e.reminded_at = null; });
+            document.getElementById('paQ-' + q.id)?.focus();
+        },
+        answered: d => {
+            const q = paEng(d.e).queries.find(x => x.id === d.q);
+            paChange(d.e, `${d.area}: query answered${q?.question ? ' (' + q.question + ')' : ''}`, e => { e.queries = e.queries.filter(x => x.id !== d.q); });
+        },
+        need: d => {
+            const e = paEng(d.e);
+            if (e.reviewed_till && !confirm(`Adding ${d.area} means this audit must be reviewed again from April. Continue?`)) return;
+            paChange(d.e, `${d.area}: added`, x => { paEditArea(x, d.area, { not_needed: false }); paCapReview(x, paAreaRow(x, d.area).done_till); });
+        },
+        unneed: d => paChange(d.e, `${d.area}: not needed`, e => paEditArea(e, d.area, { not_needed: true })),
+        sign: d => {
+            if (!paIsAdmin()) return showToast('Only an admin can sign off.', 'warning');
+            const m = paReviewable(paEng(d.e));
+            paChange(d.e, `Signed off till ${PA_M[m]}`, e => { e.reviewed_till = m; e.reviewed_by = currentUser?.id || null; e.reviewed_at = new Date().toISOString(); });
+        },
+        sent: d => paChange(d.e, `Report sent till ${PA_M[paEng(d.e).reviewed_till]}`, e => { e.reported_till = e.reviewed_till; }),
+        remind: d => paOpenReminder(d.e),
+        profile: d => { if (typeof openUniversalClientProfile === 'function') openUniversalClientProfile(paEng(d.e).client_id); },
+        export: d => paExport(d.e),
+        archive: d => paToggleArchive(d.e),
+        remove: d => paDeleteEngagement(d.e)
+    };
+
+    document.addEventListener('click', ev => {
+        const b = ev.target.closest('#view-periodic-audits [data-pa]');
+        if (b && !b.disabled) paActions[b.dataset.pa]?.({ ...b.dataset });
+    });
+
+    document.addEventListener('toggle', ev => {
+        const t = ev.target;
+        if (t.matches?.('.pa-area details') && t.isConnected) paState.details[t.open ? 'add' : 'delete'](t.dataset.area);
+    }, true);
+
+    document.addEventListener('change', ev => {
+        const t = ev.target, d = t.dataset;
+        if (!t.closest?.('.pa-open')) return;
+        if (t.id === 'paOwner') paChange(d.e, t.value ? 'Owner: ' + paUserName(t.value) : 'Owner removed', e => { e.assigned_to = t.value || null; });
+        else if (t.id === 'paFreq') paChange(d.e, 'Update ' + PA_EVERY[t.value].toLowerCase(), e => { e.frequency = t.value; });
+        else if (d.once) {
+            const item = paTemplate(paEng(d.e).template_id).items.find(i => i.id === d.once);
+            paChange(d.e, `${item.item}: ${t.checked ? 'done' : 'not done'}`, e => { e.once_done = { ...e.once_done, [d.once]: t.checked }; });
+        } else if (d.q) paChange(d.e, `${d.area} query: ${t.value.trim()}`, e => { const q = e.queries.find(x => x.id === d.q); if (q) q.question = t.value.trim(); }, true);
+        else if (d.area) paChange(d.e, `${d.area}, asked for: ${t.value.trim()}`, e => paEditArea(e, d.area, { ask_text: t.value.trim() || null }), true);
+    });
+
+    // ---------- WHATSAPP REMINDER ----------
+    function paOpenReminder(id) {
+        const e = paEng(id), name = paClientName(e.client_id), done = paDone(e);
+        paState.remind = id;
+        document.getElementById('paRemindText').value = `Dear Sir/Madam,\n\n${done ? `The audit of ${name} is complete till ${PA_M[done]}. To move ahead` : `To start the audit of ${name}`}, we need the following:\n\n`
+            + paAsks(e).map(a => `• ${a.text}${a.query ? ' (please clarify)' : ''}\n`).join('')
+            + `\nPlease share these at the earliest.\n\nRegards,\n${paUserName(e.assigned_to) || currentUser?.name || 'Audit team'}`;
+        document.getElementById('paRemindCopy').innerText = 'Copy and mark reminded';
+        document.getElementById('paRemindModal').classList.remove('hidden');
+    }
+
+    async function paCopyReminder() {
+        const box = document.getElementById('paRemindText');
+        let ok = true;
+        try { await navigator.clipboard.writeText(box.value); } catch (_) { box.select(); ok = document.execCommand('copy'); }
+        if (!ok) { document.getElementById('paRemindCopy').innerText = 'Press Ctrl+C to copy'; return; }
+        paCloseModal('paRemindModal');
+        paChange(paState.remind, 'Reminder copied for WhatsApp', e => { e.reminded_at = new Date().toISOString(); });
+    }
+
+    // ---------- ARCHIVE / REMOVE / EXPORT ----------
+    async function paToggleArchive(id) {
+        const e = paEng(id), next = !e.is_archived;
+        const { error } = await supabaseClient.from('periodic_audit_engagements').update({ is_archived: next }).eq('id', id).select('id').single();
+        if (error) return showToast('Could not update: ' + error.message, 'error');
+        e.is_archived = next;
+        paState.open = null;
+        showToast(next ? 'Audit archived.' : 'Audit restored.', 'success');
         paRenderList();
     }
 
-    function paSelectPeriod(key) {
-        if (!paState.drawer) return;
-        paState.drawer.period = key;
-        paRenderDrawer();
-    }
-
-    function paSetItemFilter(f) {
-        paState.itemFilter = f;
-        paRenderChecklist();
-    }
-
-    function paRenderDrawer() {
-        const d = paState.drawer;
-        if (!d) return;
-        const infos = paGetPeriods(d.eng.frequency, d.eng.fy).map(p => paPeriodInfo(d.eng, p));
-        const cur = infos.find(i => i.key === d.period) || infos[0];
-        d.period = cur.key;
-
-        document.getElementById('paPeriodTabs').innerHTML = infos.map(i => {
-            const active = i.key === cur.key;
-            return `<button onclick="paSelectPeriod('${i.key}')" class="shrink-0 px-4 py-2 rounded-xl border text-left transition ${active ? 'bg-slate-900 text-white border-slate-900 shadow' : paPillClass(i) + ' hover:shadow-sm'}">
-                <span class="block text-xs font-black">${paPillIcon(i)} ${i.label}</span>
-                <span class="block text-[10px] font-bold ${active ? 'text-slate-300' : 'opacity-70'}">${i.total ? i.counts.done + '/' + i.total : ''}${i.row.due_date ? ' · ' + paFmtDate(i.row.due_date) : ''}</span>
-            </button>`;
-        }).join('');
-
-        document.getElementById('paPeriodRange').innerText = cur.long;
-        document.getElementById('paDueDate').value = cur.row.due_date || '';
-        document.getElementById('paPeriodStatus').value = cur.status;
-        document.getElementById('paPeriodRemarks').value = cur.row.remarks || '';
-        paRenderChecklist();
-    }
-
-    function paUpdateProgress() {
-        const d = paState.drawer;
-        const items = paTemplate(d.eng.template_id)?.items || [];
-        const done = items.filter(it => {
-            const s = d.items[`${d.period}|${it.id}`]?.status;
-            return s === 'Done' || s === 'N/A';
-        }).length;
-        const pct = items.length ? Math.round(done / items.length * 100) : 0;
-        document.getElementById('paProgressText').innerText = `${done}/${items.length} · ${pct}%`;
-        document.getElementById('paProgressBar').style.width = pct + '%';
-    }
-
-    function paRenderChecklist() {
-        const d = paState.drawer;
-        if (!d) return;
-        const container = document.getElementById('paChecklistContainer');
-        const tpl = paTemplate(d.eng.template_id);
-        const items = tpl?.items || [];
-
-        document.querySelectorAll('#paItemFilterBar button').forEach(b => {
-            const on = b.dataset.f === paState.itemFilter;
-            b.className = `px-2.5 py-1 rounded-lg transition ${on ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`;
-        });
-        paUpdateProgress();
-
-        if (items.length === 0) {
-            container.innerHTML = '<div class="text-center py-10 text-slate-400 text-sm font-bold bg-white rounded-2xl border border-dashed border-slate-200">This checklist has no items. Upload one from the Checklists button.</div>';
-            return;
-        }
-
-        const periods = paGetPeriods(d.eng.frequency, d.eng.fy);
-        const curIdx = periods.findIndex(p => p.key === d.period);
-        const earlier = periods.slice(0, curIdx);
-
-        const sections = [];
-        const bySection = {};
-        items.forEach(it => {
-            const row = d.items[`${d.period}|${it.id}`];
-            const status = row?.status || 'Pending';
-            if (paState.itemFilter === 'open' && (status === 'Done' || status === 'N/A')) return;
-            if (paState.itemFilter === 'Query' && status !== 'Query') return;
-            const sec = it.section || 'General';
-            if (!bySection[sec]) { bySection[sec] = []; sections.push(sec); }
-            bySection[sec].push(it);
-        });
-
-        if (sections.length === 0) {
-            container.innerHTML = '<div class="text-center py-10 text-slate-400 text-sm font-bold bg-white rounded-2xl border border-dashed border-slate-200">Nothing here for this filter.</div>';
-            return;
-        }
-
-        const btnStyle = {
-            Pending: 'bg-slate-700 text-white border-slate-700',
-            Done: 'bg-emerald-600 text-white border-emerald-600',
-            Query: 'bg-amber-500 text-white border-amber-500',
-            'N/A': 'bg-slate-400 text-white border-slate-400'
-        };
-
-        container.innerHTML = sections.map(sec => {
-            const rows = bySection[sec].map(it => {
-                const row = d.items[`${d.period}|${it.id}`];
-                const status = row?.status || 'Pending';
-                // Carry-forward: queries still open from earlier periods.
-                const openBefore = earlier.filter(p => d.items[`${p.key}|${it.id}`]?.status === 'Query').map(p => p.label);
-                const buttons = PA_ITEM_STATUSES.map(s => `
-                    <button onclick="paSetItemStatus('${it.id}', '${s}')" class="px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${s === status ? btnStyle[s] : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400'}">${s}</button>`).join('');
-                const meta = row && row.updated_by ? `${paEsc(paUserName(row.updated_by))} · ${paFmtDate(new Date(row.updated_at))}` : '';
-                return `
-                    <div class="p-4 ${status === 'Done' || status === 'N/A' ? 'bg-slate-50/60' : 'bg-white'}">
-                        <div class="flex flex-col md:flex-row md:items-start gap-3">
-                            <div class="flex-1 min-w-0">
-                                <p class="text-sm font-bold ${status === 'Done' ? 'text-slate-400 line-through' : 'text-slate-800'}">${paEsc(it.item)}</p>
-                                ${it.guidance ? `<p class="text-xs text-slate-500 mt-1">${paEsc(it.guidance)}</p>` : ''}
-                                ${openBefore.length ? `<p class="text-[10px] font-black text-amber-700 bg-amber-50 border border-amber-200 inline-block px-2 py-0.5 rounded-md mt-2"><i class="fa-solid fa-rotate-left mr-1"></i>Query open in ${openBefore.join(', ')}</p>` : ''}
-                            </div>
-                            <div class="flex gap-1 shrink-0">${buttons}</div>
-                        </div>
-                        <div class="flex items-center gap-3 mt-2">
-                            <input type="text" value="${paEsc(row?.remark || '')}" onchange="paSetItemRemark('${it.id}', this.value)" placeholder="Remark / observation..." class="flex-1 text-xs border border-slate-100 bg-white rounded-lg px-3 py-1.5 outline-none focus:ring-2 focus:ring-emerald-400 focus:border-transparent">
-                            <span class="text-[10px] font-bold text-slate-400 whitespace-nowrap">${meta}</span>
-                        </div>
-                    </div>`;
-            }).join('');
-            return `
-                <div class="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-                    <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-100 text-[11px] font-black text-slate-500 uppercase tracking-widest">${paEsc(sec)}</div>
-                    <div class="divide-y divide-slate-100">${rows}</div>
-                </div>`;
-        }).join('');
-    }
-
-    async function paUpsertItem(itemId, fields) {
-        const d = paState.drawer;
-        const key = `${d.period}|${itemId}`;
-        const prev = d.items[key];
-        const payload = {
-            engagement_id: d.eng.id,
-            period: d.period,
-            item_id: itemId,
-            status: prev?.status || 'Pending',
-            remark: prev?.remark || null,
-            ...fields,
-            updated_by: currentUser?.id || null,
-            updated_at: new Date().toISOString()
-        };
-        const { data, error } = await supabaseClient
-            .from('periodic_audit_item_status')
-            .upsert(payload, { onConflict: 'engagement_id,period,item_id' })
-            .select()
-            .single();
-        if (error) {
-            showToast('Could not save: ' + error.message, 'error');
-            return false;
-        }
-        d.items[key] = data;
-        paRecountPeriod(d.eng.id, d.period);
-        return true;
-    }
-
-    function paRecountPeriod(engId, period) {
-        const d = paState.drawer;
-        const items = paTemplate(d.eng.template_id)?.items || [];
-        const c = { done: 0, query: 0, touched: 0 };
-        items.forEach(it => {
-            const s = d.items[`${period}|${it.id}`]?.status;
-            if (s === 'Done' || s === 'N/A') c.done++;
-            if (s === 'Query') c.query++;
-            if (s && s !== 'Pending') c.touched++;
-        });
-        (paState.itemCounts[engId] = paState.itemCounts[engId] || {})[period] = c;
-    }
-
-    async function paSetItemStatus(itemId, status) {
-        const ok = await paUpsertItem(itemId, { status });
-        if (!ok) return;
-        // First tick on a fresh period moves it to In Progress.
-        const row = (paState.periodsByEng[paState.drawer.eng.id] || {})[paState.drawer.period];
-        if (status !== 'Pending' && (!row || !row.status || row.status === 'Not Started')) {
-            await paSavePeriodField('status', 'In Progress', true);
-        }
-        paRenderDrawer();
-    }
-
-    async function paSetItemRemark(itemId, remark) {
-        await paUpsertItem(itemId, { remark: remark.trim() || null });
-    }
-
-    async function paSavePeriodField(field, value, silent) {
-        const d = paState.drawer;
-        if (!d) return;
-        if (field === 'status' && value === 'Completed' && !silent) {
-            const total = (paTemplate(d.eng.template_id)?.items || []).length;
-            const done = ((paState.itemCounts[d.eng.id] || {})[d.period] || {}).done || 0;
-            if (done < total && !confirm(`${total - done} checklist item(s) are still open for ${d.period}. Mark this period Completed anyway?`)) {
-                paRenderDrawer();
-                return;
-            }
-        }
-        const { data, error } = await supabaseClient
-            .from('periodic_audit_periods')
-            .upsert({
-                engagement_id: d.eng.id,
-                period: d.period,
-                [field]: value,
-                updated_by: currentUser?.id || null,
-                updated_at: new Date().toISOString()
-            }, { onConflict: 'engagement_id,period' })
-            .select()
-            .single();
-        if (error) {
-            showToast('Could not save: ' + error.message, 'error');
-            return;
-        }
-        (paState.periodsByEng[d.eng.id] = paState.periodsByEng[d.eng.id] || {})[d.period] = data;
-        if (!silent) paRenderDrawer();
-    }
-
-    async function paSaveAssignee() {
-        const d = paState.drawer;
-        const val = document.getElementById('paDrawerAssignee').value || null;
-        const { error } = await supabaseClient.from('periodic_audit_engagements').update({ assigned_to: val }).eq('id', d.eng.id);
-        if (error) return showToast('Could not reassign: ' + error.message, 'error');
-        d.eng.assigned_to = val;
-        showToast('Assignment updated.', 'success');
-    }
-
-    async function paToggleArchive() {
-        const d = paState.drawer;
-        const next = !d.eng.is_archived;
-        const { error } = await supabaseClient.from('periodic_audit_engagements').update({ is_archived: next }).eq('id', d.eng.id);
-        if (error) return showToast('Could not update: ' + error.message, 'error');
-        d.eng.is_archived = next;
-        showToast(next ? 'Audit archived.' : 'Audit restored.', 'success');
-        paCloseDrawer();
-    }
-
-    async function paDeleteEngagement() {
-        const d = paState.drawer;
-        const name = paClientName(d.eng.client_id);
-        if (!confirm(`Remove the periodic audit for ${name} (${paFyLabel(d.eng.fy)})?\n\nAll checklist progress for every period of this audit will be permanently deleted. Use Archive instead to keep the history.`)) return;
-        const { error } = await supabaseClient.from('periodic_audit_engagements').delete().eq('id', d.eng.id);
+    async function paDeleteEngagement(id) {
+        const e = paEng(id);
+        if (!confirm(`Remove the periodic audit for ${paClientName(e.client_id)} (${paFyLabel(e.fy)})?\n\nAll its progress and history will be permanently deleted. Use Archive instead to keep the history.`)) return;
+        await paState.saving;
+        const { error } = await supabaseClient.from('periodic_audit_engagements').delete().eq('id', id);
         if (error) return showToast('Could not remove: ' + error.message, 'error');
-        paState.engagements = paState.engagements.filter(e => e.id !== d.eng.id);
+        paState.engagements = paState.engagements.filter(x => x.id !== id);
+        paState.open = null;
+        paHideUndo();
         showToast('Periodic audit removed.', 'success');
-        paCloseDrawer();
+        paRenderList();
     }
 
-    function paExportPeriod() {
-        const d = paState.drawer;
-        if (!d || typeof XLSX === 'undefined') return;
-        const tpl = paTemplate(d.eng.template_id);
-        const period = paGetPeriods(d.eng.frequency, d.eng.fy).find(p => p.key === d.period);
-        const prow = (paState.periodsByEng[d.eng.id] || {})[d.period] || {};
-        const client = paClientName(d.eng.client_id);
+    function paExport(id) {
+        if (typeof XLSX === 'undefined') return;
+        const e = paEng(id), tpl = paTemplate(e.template_id), client = paClientName(e.client_id);
         const aoa = [
-            ['Client', client],
-            ['Checklist', tpl ? tpl.name : ''],
-            ['Period', `${period.label} (${period.long}) · ${paFyLabel(d.eng.fy)}`],
-            ['Status', prow.status || 'Not Started'],
-            ['Due Date', prow.due_date || ''],
-            ['Remarks', prow.remarks || ''],
-            [],
-            ['Section', 'Checklist Item', 'Guidance', 'Status', 'Remark', 'Updated By', 'Updated On']
+            ['Client', client], ['Checklist', tpl.name], ['Year', paFyLabel(e.fy)], ['Owner', paUserName(e.assigned_to)],
+            ['Audit done till', PA_M[paDone(e)]], ['Should be done till', PA_M[paTarget(e)]], ['Reviewed till', PA_M[e.reviewed_till]], [],
+            ['Area', 'Done till', 'Months left', 'Waiting on client for', 'Open queries', 'Updated by', 'Updated on']
         ];
-        (tpl?.items || []).forEach(it => {
-            const r = d.items[`${d.period}|${it.id}`];
-            aoa.push([it.section || '', it.item, it.guidance || '', r?.status || 'Pending', r?.remark || '',
-                r?.updated_by ? paUserName(r.updated_by) : '', r?.updated_at ? new Date(r.updated_at).toLocaleDateString('en-IN') : '']);
+        paAreaNames(tpl).forEach(n => {
+            const a = paAreaRow(e, n);
+            aoa.push(a.not_needed ? [n, 'Not needed'] : [n, PA_M[a.done_till], paLeft(e, a), a.asked_at ? paAskText(e, a) : '', paQueries(e, n).map(q => `${PA_M[q.month]}: ${q.question}`).join('; '),
+                paUserName(a.updated_by), a.updated_at ? new Date(a.updated_at).toLocaleDateString('en-IN') : '']);
         });
+        tpl.items.filter(i => i.section === PA_ONCE).forEach(i => aoa.push([i.item, e.once_done?.[i.id] ? 'Done' : 'Not done']));
         const ws = XLSX.utils.aoa_to_sheet(aoa);
-        ws['!cols'] = [{ wch: 18 }, { wch: 60 }, { wch: 40 }, { wch: 10 }, { wch: 40 }, { wch: 16 }, { wch: 12 }];
+        ws['!cols'] = [{ wch: 30 }, { wch: 14 }, { wch: 12 }, { wch: 40 }, { wch: 40 }, { wch: 16 }, { wch: 12 }];
         const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, period.label);
-        const safe = s => String(s).replace(/[\\/:*?"<>|]/g, '').slice(0, 60);
-        XLSX.writeFile(wb, `${safe(client)} - ${safe(tpl ? tpl.name : 'Audit')} - ${period.label} ${paFyLabel(d.eng.fy)}.xlsx`);
+        XLSX.utils.book_append_sheet(wb, ws, 'Audit');
+        XLSX.writeFile(wb, `${client.replace(/[\\/:*?"<>|]/g, '').slice(0, 60)} - Audit ${paFyLabel(e.fy)}.xlsx`);
+    }
+
+    // Area for a checklist point that has no section in the Excel file (same rules as 004_periodic_audit_done_till.sql).
+    function paGuessArea(item) {
+        const rules = [[/opening bal/i, PA_ONCE], [/^send .*(party|client)/i, PA_REPORT], [/bank/i, 'Bank'], [/sales/i, 'Sales'], [/purchase/i, 'Purchase'], [/\btds\b/i, 'TDS'],
+            [/\bgst/i, 'GST'], [/expense|suspense|voucher|cash/i, 'Expenses'], [/salary|payroll|esic|\bpf\b/i, 'Payroll']];
+        return (rules.find(([re]) => re.test(item)) || [0, 'Final books'])[1];
     }
 
     // ---------- ADD CLIENTS ----------
@@ -743,6 +681,7 @@
     function paDownloadSampleTemplate() {
         const aoa = [
             ['Section', 'Checklist Item', 'Guidance'],
+            ['Once a year', 'Opening balances matched with last year balance sheet', ''],
             ['Bank', 'Bank reconciliation prepared for all accounts', 'Investigate unreconciled entries older than 30 days'],
             ['Bank', 'Review large or unusual payments and receipts', 'e.g. above ₹1,00,000 or to new parties'],
             ['Sales', 'Sales register matched with GSTR-1', ''],
@@ -781,7 +720,6 @@
         const { error } = await supabaseClient.from('periodic_audit_templates').delete().eq('id', id);
         if (error) return showToast('Could not delete: ' + error.message, 'error');
         paState.templates = paState.templates.filter(x => x.id !== id);
-        paPopulateTemplateFilter();
         paRenderTemplatesList();
         paRenderList();
     }
@@ -855,7 +793,7 @@
                 const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
                 const ws = wb.Sheets[wb.SheetNames[0]];
                 const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
-                const items = paParseChecklistRows(rows);
+                const items = paParseChecklistRows(rows).map(it => ({ ...it, section: it.section || paGuessArea(it.item) }));
                 if (items.length === 0) return showToast('No checklist items found in that file. Use the Sample Format.', 'error');
                 paState.upload = { items, fileName: file.name.replace(/\.(xlsx|xls|csv)$/i, '') };
                 paShowUploadPreview();
@@ -917,6 +855,8 @@
                 return { id, ...it };
             });
             const removed = old.filter(o => !usedIds.has(o.id)).length;
+            const lost = paAreaNames({ items: old }).filter(n => !paAreaNames({ items }).includes(n));
+            if (lost.length && !confirm(`These areas are not in the new file: ${lost.join(', ')}. Their "done till" progress will no longer show. Continue?`)) return;
             if (removed && !confirm(`${removed} existing checklist point(s) are not in the new file and will be removed from this checklist (their past progress will be hidden). Continue?`)) return;
         } else {
             items = u.items.map(it => ({ id: paNewItemId(), ...it }));
@@ -945,9 +885,8 @@
         paState.upload = null;
         paCloseModal('paUploadPreviewModal');
         showToast(`Checklist "${res.data.name}" saved with ${items.length} items.`, 'success');
-        paPopulateTemplateFilter();
         paRenderTemplatesList();
-        // Item ids may have changed, so reload counts.
+        // Areas may have changed, so load again.
         loadPeriodicAuditsData();
     }
 </script>
