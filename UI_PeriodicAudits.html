@@ -2,7 +2,7 @@
 <!-- Separate from the annual Audit Status page (view-audits), which is left untouched. -->
 <style>
 /* Keep the title an h1: the theme in Index.html makes a dark card of any block holding "div > div > h2". */
-#view-periodic-audits,#paRemindModal,#paMonthDrawer{--ink:#17302a;--mute:#48605a;--line:#d3e0da;--rule:#bccfc7;--soft:#e9f0ed;--in:#0b7359;--gr:#064635;--grb:#d5f0e3;--f:#5fcb9f;--am:#5f3700;--amb:#ffeab8;--af:#ffc64a;--vi:#6a3fd0;--vib:#f0eaff;--re:#c2410c;color:var(--ink)}
+#view-periodic-audits,#paRemindModal,#paMonthDrawer,#paRemoveModal{--ink:#17302a;--mute:#48605a;--line:#d3e0da;--rule:#bccfc7;--soft:#e9f0ed;--in:#0b7359;--gr:#064635;--grb:#d5f0e3;--f:#5fcb9f;--am:#5f3700;--amb:#ffeab8;--af:#ffc64a;--vi:#6a3fd0;--vib:#f0eaff;--re:#c2410c;color:var(--ink)}
 #view-periodic-audits{background:#fff;font-size:15px;line-height:1.45}
 #view-periodic-audits button{font-weight:500}
 #view-periodic-audits :focus-visible,#paRemindModal :focus-visible,#paMonthDrawer :focus-visible{outline:2px solid var(--in);outline-offset:2px}
@@ -25,15 +25,16 @@
 .pa-tiles .late{--c:var(--re)}.pa-tiles .client{--c:#a86400}.pa-tiles .staff{--c:var(--in)}.pa-tiles .review{--c:var(--vi)}
 .pa-tiles [aria-pressed=true]{background:var(--in)}.pa-tiles [aria-pressed=true] b,.pa-tiles [aria-pressed=true] span{color:#fff}
 .pa-key{display:flex;flex-wrap:wrap;gap:6px 20px;padding-top:16px;font-size:14px;color:var(--mute)}
+.pa-key{align-items:center}.pa-key label{margin-left:auto}.pa-key select{height:38px;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);padding:0 10px;margin-left:6px;font-size:14px}
 .pa-key span:before{content:'';display:inline-block;width:26px;height:13px;border-radius:7px;margin-right:7px;vertical-align:-1px;background:var(--c)}
-.pa-cols,.pa-row{display:grid;grid-template-columns:minmax(0,2.2fr) 122px repeat(var(--n),minmax(0,1fr)) 146px;gap:6px;align-items:center}
+.pa-cols,.pa-row{display:grid;grid-template-columns:minmax(0,2.2fr) 86px 118px repeat(var(--n),minmax(0,1fr)) 146px;gap:6px;align-items:center}
 .pa-cols{margin-top:16px;font-size:14px;color:var(--mute);border-bottom:1px solid var(--rule)}.pa-cols span{padding:4px 0 8px}
 .pa-tpl{font-weight:500;padding-top:22px}
 .pa-row{cursor:pointer;border-bottom:1px solid var(--line)}
 /* one unbroken line between the names and the boxes */
 .pa-cols>:first-child,.pa-row>:first-child{align-self:stretch;border-right:1px solid var(--rule);padding-right:12px}
 .pa-row>:first-child{display:flex;flex-direction:column;justify-content:center;padding-block:10px}
-.pa-cols>:nth-child(2),.pa-row>.pa-till{padding-left:10px}.pa-row .pa-cell{margin-block:8px}
+.pa-cols>:nth-child(2),.pa-row>.pa-fu{padding-left:8px}.pa-fu{font-size:15px;line-height:1.3}.pa-fu small{display:block;font-size:13px}.pa-row .pa-cell{margin-block:8px}
 .pa-nm{text-align:left;font-size:16px;line-height:1.3}#view-periodic-audits .pa-nm{font-weight:600}.pa-row:hover .pa-nm{color:var(--in)}
 .pa-sub{color:var(--mute);font-size:14px}.pa-red{color:var(--re);font-weight:500}
 .pa-till{font-weight:500;font-size:21px;line-height:1.15}.pa-till small,.pa-cell small{display:block;font-size:13px;font-weight:400;line-height:1.35}
@@ -54,7 +55,9 @@
 #view-periodic-audits .pa-next .pa-btn{background:var(--gr);color:#fff}#view-periodic-audits .pa-next.client .pa-btn{background:var(--am)}#view-periodic-audits .pa-next.review .pa-btn{background:var(--vi)}
 .pa-sum{display:flex;flex-wrap:wrap;gap:10px 40px;padding:20px 0 6px;align-items:end}.pa-sum p{color:var(--mute);font-size:14px}.pa-sum b{display:block;font-weight:500;font-size:22px;line-height:1.2;color:var(--ink)}
 .pa-sum label{font-size:14px;color:var(--mute);display:grid;gap:4px}.pa-sum label:first-of-type{margin-left:auto}.pa-sum label+label{margin-left:-28px}
-.pa-sum select{height:42px;border:1px solid var(--line);border-radius:22px;background:#fff;color:var(--ink);padding:0 14px;font-size:15px}
+.pa-sum .need select,.pa-sum .need input,.pa-dr .need{border-color:var(--re)!important;box-shadow:0 0 0 1px var(--re)}.pa-sum .late,.pa-dr .late{color:var(--re)!important;font-weight:600}
+.pa-note{display:flex;gap:10px;align-items:end;padding:10px 0 14px}.pa-note label{flex:1;font-size:14px;color:var(--mute)}.pa-note textarea{display:block;width:100%;margin-top:4px;border:1px solid var(--rule);border-radius:14px;padding:10px 14px;font-size:15px;color:var(--ink);resize:vertical}
+.pa-sum select,.pa-sum input{height:42px;border:1px solid var(--line);border-radius:22px;background:#fff;color:var(--ink);padding:0 14px;font-size:15px}
 .pa-area{border-top:1px solid var(--line);padding:14px 0;display:grid;grid-template-columns:150px minmax(0,1fr) 224px;gap:8px 24px;align-items:start}
 .pa-area h4,.pa-once h4{font-weight:500;font-size:16px}.pa-area summary{cursor:pointer;color:var(--in);font-size:14px;padding:3px 0}.pa-area details ul{list-style:disc;padding-left:18px;font-size:14px;color:var(--mute)}
 .pa-track{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:5px}
@@ -77,14 +80,15 @@
 .pa-dr-h button{width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.16);flex:none}.pa-dr-h button:hover{background:rgba(255,255,255,.28)}
 .pa-dr-b{flex:1;overflow-y:auto;padding:18px 22px;display:grid;gap:18px;align-content:start}
 .pa-dr-s{border-radius:16px;padding:12px 16px;background:var(--soft)}.pa-dr-s.done{background:var(--grb);color:var(--gr)}.pa-dr-s b{display:block;font-weight:600;font-size:17px}
-.pa-dr label,.pa-dr h4{display:block;font-weight:600;font-size:14px;margin-bottom:6px}.pa-dr textarea{width:100%;border:1px solid var(--rule);border-radius:14px;padding:10px 14px;font-size:15px;resize:vertical;display:block}
+.pa-dr label,.pa-dr h4{display:block;font-weight:600;font-size:14px;margin-bottom:6px}.pa-dr-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.pa-dr-2 select,.pa-dr-2 input{width:100%;height:44px;border:1px solid var(--rule);border-radius:14px;background:#fff;padding:0 12px;font-size:15px}
+.pa-dr textarea{width:100%;border:1px solid var(--rule);border-radius:14px;padding:10px 14px;font-size:15px;resize:vertical;display:block}
 .pa-dr-q{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--amb);color:var(--am);border-radius:14px;padding:8px 8px 8px 14px;margin-bottom:8px}.pa-dr-q button{background:var(--f);color:var(--gr);min-height:36px;padding:0 14px;font-size:14px;border-radius:18px;font-weight:500}
 .pa-dr-l{border-left:2px solid var(--line);padding-left:14px;display:grid;gap:12px}.pa-dr-l .now{color:var(--vi);font-weight:500}.pa-dr-t{font-size:14px;color:var(--mute);margin:10px 0 8px}.pa-dr h4+div>.pa-dr-t:first-child{margin-top:0}
 .pa-dr ul{list-style:disc;padding-left:20px;color:var(--mute)}
 .pa-dr-f{border-top:1px solid var(--line);padding:14px 22px;display:flex;gap:10px}.pa-dr-f button{flex:1;font-weight:600;padding:0 10px}
 @container (max-width:900px){
  .pa-in{padding-inline:16px}.pa-cols{display:none}.pa-row{grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;border-bottom-color:var(--rule);padding:18px 0}
- .pa-row>:first-child{border:0;padding:0}.pa-row>.pa-till{padding:0}.pa-row .pa-cell{margin:0}
+ .pa-row>:first-child{border:0;padding:0}.pa-row>.pa-fu{padding:0;grid-column:1/-1;order:1}.pa-row>.pa-areas{order:2}.pa-row>.pa-btn,.pa-row>span{order:3}.pa-fu:before{content:"Follow-up: ";color:var(--mute)}.pa-fu small{display:inline;margin-left:6px}.pa-row .pa-cell{margin:0}
  .pa-row .pa-till{text-align:right}.pa-areas{display:grid;grid-column:1/-1;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}.pa-cell em{display:block}.pa-row>.pa-btn{grid-column:1/-1}
  .pa-tiles{display:flex;overflow-x:auto;margin-inline:-16px;padding:3px 16px}.pa-tiles button{flex:0 0 146px;padding:11px 15px}
  .pa-open{padding:14px 14px 8px}.pa-area{grid-template-columns:minmax(0,1fr)}.pa-track{grid-template-columns:repeat(6,minmax(0,1fr))}.pa-side{justify-content:flex-start}.pa-ask{grid-column:1}
@@ -103,12 +107,13 @@
                 <option value="FY_2026_27" selected>FY 2026-27</option>
             </select>
             <button onclick="paOpenTemplatesModal()" class="pa-btn">Checklists</button>
+            <button onclick="paOpenRemoveModal()" id="paRemoveBtn" class="pa-btn hidden">Remove clients</button>
             <button onclick="paOpenAddModal()" class="pa-btn pa-pri">Add clients</button>
         </div>
         <div class="pa-tiles" id="paTiles"></div>
     </div>
     <div class="pa-in">
-        <div class="pa-key"><span style="--c:var(--f)">Full box: up to date</span><span style="--c:linear-gradient(90deg,var(--f) 55%,var(--grb) 55%)">Part filled: months left</span><span style="--c:linear-gradient(90deg,var(--af) 55%,var(--amb) 55%)">Yellow: waiting on client</span></div>
+        <div class="pa-key"><span style="--c:var(--f)">Full box: up to date</span><span style="--c:linear-gradient(90deg,var(--f) 55%,var(--grb) 55%)">Part filled: months left</span><span style="--c:linear-gradient(90deg,var(--af) 55%,var(--amb) 55%)">Yellow: waiting on client</span><label>Sort by<select id="paSort" onchange="paRenderList()"><option value="behind">Most behind</option><option value="followup_asc">Follow-up date, earliest first</option><option value="followup_desc">Follow-up date, latest first</option><option value="name">Client name</option></select></label></div>
         <div id="pa-list-container"></div>
     </div>
 </div>
@@ -124,13 +129,29 @@
         </div>
         <div class="pa-dr-b os-scroll">
             <div id="paMonthStatus"></div>
-            <div><label for="paMonthRemark">Remark</label><textarea id="paMonthRemark" rows="3" placeholder="E.g. Two cash deposits still to be matched"></textarea></div>
+            <div class="pa-dr-2"><div><label for="paMonthWho">Person assigned *</label><select id="paMonthWho"></select></div><div><label for="paMonthDate">Next follow-up *</label><input type="date" id="paMonthDate"></div></div>
+            <div><label for="paMonthRemark">Comment</label><textarea id="paMonthRemark" rows="3" placeholder="E.g. Two cash deposits still to be matched"></textarea></div>
             <div><label for="paMonthAsk">Pending from client</label><div id="paMonthAsks"></div><textarea id="paMonthAsk" rows="2" placeholder="E.g. Bill for payment of 45,000 on 12 April"></textarea>
                 <p class="pa-sub" style="margin-top:6px">It turns the box yellow and goes into the WhatsApp reminder.</p></div>
             <div id="paMonthPoints"></div>
             <div><h4>History</h4><div id="paMonthLog"></div></div>
         </div>
         <div class="pa-dr-f"><button class="pa-btn" onclick="paSaveMonth(false)">Save update</button><button class="pa-btn" id="paMonthDone" onclick="paSaveMonth(true)"></button></div>
+    </div>
+</div>
+
+<!-- ==================== REMOVE CLIENTS MODAL (admins only) ==================== -->
+<div id="paRemoveModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl w-full max-w-lg max-h-[90vh] p-6 shadow-2xl flex flex-col" role="dialog" aria-labelledby="paRemoveTitle">
+        <h3 id="paRemoveTitle" class="text-xl font-medium">Remove clients from Periodic Audits</h3>
+        <p class="pa-sub mt-1">Archive hides a client and keeps its work. Remove deletes its audit work and history for ever. The client stays in the rest of Office OS.</p>
+        <input type="search" id="paRemoveSearch" oninput="paRenderRemoveList()" placeholder="Search client" aria-label="Search client" class="w-full border border-slate-300 rounded-xl px-4 py-2.5 mt-4 mb-2">
+        <div id="paRemoveList" class="border border-slate-200 rounded-xl overflow-y-auto os-scroll divide-y divide-slate-100 flex-1 min-h-[120px]"></div>
+        <div class="flex flex-wrap justify-end gap-3 mt-4">
+            <button onclick="paCloseModal('paRemoveModal')" class="pa-btn font-medium">Cancel</button>
+            <button onclick="paRemoveSelected(true)" id="paRemoveArchive" class="pa-btn font-medium">Archive</button>
+            <button onclick="paRemoveSelected(false)" id="paRemoveGo" class="pa-btn font-medium" style="background:var(--re);color:#fff">Remove</button>
+        </div>
     </div>
 </div>
 

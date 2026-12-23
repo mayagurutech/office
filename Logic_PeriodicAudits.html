@@ -14,7 +14,7 @@
     const PA_ONCE = 'Once a year';       // section shown as yearly ticks
     const PA_REPORT = 'Report';          // section covered by the "report sent" step
     const PA_ASK = { bank: 'Bank statement', sales: 'Sales bills', purchase: 'Purchase bills', expenses: 'Expense bills', gst: 'GST data', tds: 'TDS challans', payroll: 'PF and ESIC challans' };
-    const PA_ENG_FIELDS = ['assigned_to', 'frequency', 'reviewed_till', 'reviewed_by', 'reviewed_at', 'reported_till', 'reminded_at', 'once_done'];
+    const PA_ENG_FIELDS = ['assigned_to', 'frequency', 'reviewed_till', 'reviewed_by', 'reviewed_at', 'reported_till', 'reminded_at', 'once_done', 'followup_date'];
     const PA_AREA_FIELDS = ['done_till', 'not_needed', 'asked_at', 'ask_text', 'received_at'];
 
     const paState = {
@@ -32,7 +32,8 @@
         loadSeq: 0,
         remind: null,
         upload: null,
-        addSelected: new Set()
+        addSelected: new Set(),
+        removeSelected: new Set()
     };
 
     function paEsc(v) {
@@ -73,6 +74,32 @@
     }
 
     const paAgo = ts => { const n = paDaysSince(ts); return n ? paPlural(n, 'day') + ' ago' : 'today'; };
+
+    // ---------- FOLLOW-UP ----------
+    function paToday() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    const paDay = v => new Date(v + 'T00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...(v.slice(0, 4) !== paToday().slice(0, 4) ? { year: '2-digit' } : {}) });
+    const paLate = v => !!v && v < paToday();
+
+    // Same rule as Audit Status: no update without a person and a follow-up date that has not passed.
+    function paMissing(who, date) {
+        const need = [who ? '' : 'the person assigned', !date ? 'a follow-up date' : paLate(date) ? 'a new follow-up date (the last one has passed)' : ''].filter(Boolean);
+        return need.length ? `Choose ${need.join(' and ')} first.` : '';
+    }
+
+    // For the buttons outside the drawer: opens the client and points at what is missing.
+    function paReady(id) {
+        const e = paEng(id), msg = paMissing(e.assigned_to, e.followup_date);
+        if (!msg) return true;
+        if (paState.open !== id) paActions.open({ e: id });
+        showToast(msg, 'warning');
+        const el = document.getElementById(e.assigned_to ? 'paFollow' : 'paOwner');
+        el?.scrollIntoView({ block: 'center' });
+        el?.focus({ preventScroll: true });
+        return false;
+    }
 
     // ---------- WHERE THE WORK STANDS ----------
     // Last month of the year that ended at least graceDays ago.
@@ -201,6 +228,7 @@
             if (!byId[paState.open]) paState.open = null;
             paState.logs = {};
             paHideUndo();
+            document.getElementById('paRemoveBtn').classList.toggle('hidden', !paIsAdmin());
             paFillOwnerFilter();
             paRenderList();
             if (paState.open) paLoadLog(paState.open);
@@ -248,9 +276,13 @@
             `<button class="${k}" data-pa="tab" data-k="${k}" aria-pressed="${paState.tab === k}"><b>${base.filter(test).length}</b><span>${label}</span></button>`).join('');
 
         if (!paState.order) {
-            const lag = e => Math.max(0, paTarget(e) - paDone(e));
+            const lag = e => Math.max(0, paTarget(e) - paDone(e)), sort = document.getElementById('paSort').value;
+            const name = (a, b) => paClientName(a.client_id).localeCompare(paClientName(b.client_id));
+            const behind = (a, b) => lag(b) - lag(a) || paAsks(b).length - paAsks(a).length || name(a, b);
+            // Clients without a date always come last.
+            const follow = (a, b) => !a.followup_date - !b.followup_date || (a.followup_date || '').localeCompare(b.followup_date || '') * (sort === 'followup_desc' ? -1 : 1) || behind(a, b);
             paState.order = base.filter(PA_TABS[paState.tab][1])
-                .sort((a, b) => lag(b) - lag(a) || paAsks(b).length - paAsks(a).length || paClientName(a.client_id).localeCompare(paClientName(b.client_id)))
+                .sort(sort === 'name' ? name : sort === 'behind' ? behind : follow)
                 .map(e => e.id);
         }
         const rows = paState.order.map(paEng).filter(Boolean);
@@ -263,13 +295,15 @@
             container.innerHTML = `<p class="pa-empty">${paState.engagements.length ? 'No clients here. Try another box or clear the search.' : `No clients added for ${paFyLabel(paState.fy)} yet. Use Add clients to start.`}</p>`;
             return;
         }
+        const draft = document.getElementById('paNote')?.value, draftFor = container.querySelector('[data-pa="note"]')?.dataset.e;
         const groups = paState.templates.map(t => [t, rows.filter(e => e.template_id === t.id)]).filter(g => g[1].length);
         container.innerHTML = groups.map(([t, list]) => {
             const names = paAreaNames(t);
             return `<div style="--n:${names.length}">${groups.length > 1 ? `<p class="pa-tpl">${paEsc(t.name)}</p>` : ''}
-                <div class="pa-cols"><span>Client</span><span>Audit done till</span>${names.map(n => `<span>${paEsc(n)}</span>`).join('')}<span>What to do</span></div>
+                <div class="pa-cols"><span>Client</span><span>Follow-up</span><span>Audit done till</span>${names.map(n => `<span>${paEsc(n)}</span>`).join('')}<span>What to do</span></div>
                 ${list.map(e => paRowHtml(e, names)).join('')}</div>`;
         }).join('');
+        if (draft && draftFor === paState.open && document.getElementById('paNote')) document.getElementById('paNote').value = draft;
         if (focusSel) container.querySelector(focusSel)?.focus({ preventScroll: true });
     }
 
@@ -285,6 +319,7 @@
         return `<div class="pa-row" data-pa="open" data-e="${e.id}">
                 <div><button class="pa-nm" data-pa="open" data-e="${e.id}" aria-expanded="${open}">${paEsc(paClientName(e.client_id))}</button>
                     <p class="pa-sub">${paEsc(paUserName(e.assigned_to)) || '<span class="pa-red">No owner</span>'} · ${PA_EVERY[e.frequency].toLowerCase()}</p></div>
+                <div class="pa-fu ${paLate(e.followup_date) ? 'pa-red' : ''}">${e.followup_date ? paDay(e.followup_date) + (paLate(e.followup_date) ? '<small>Passed</small>' : e.followup_date === paToday() ? '<small>Today</small>' : '') : '<span class="pa-sub">Not set</span>'}</div>
                 <div class="pa-till">${PA_M[done]}<small class="${lag ? 'pa-red' : 'pa-sub'}">${lag ? paPlural(lag, 'month') + ' behind' : 'Up to date'}</small></div>
                 <div class="pa-areas">${cells}</div>
                 ${next.btn && !e.is_archived ? `<button class="pa-btn ${next.k} ${next.act === 'sign' ? 'pa-pri' : ''}" data-pa="${next.act}" data-e="${e.id}">${next.btn}</button>` : '<span></span>'}
@@ -316,13 +351,15 @@
         return `<div class="pa-open">
             <div class="pa-next ${next.k}"><div><h3>${paEsc(next.title)}</h3><p>${paEsc(next.why)}</p></div>${next.btn && !['open', 'owner'].includes(next.act) ? `<button class="pa-btn" data-pa="${next.act}" data-e="${e.id}">${next.btn}</button>` : ''}</div>
             <div class="pa-sum"><p>Audit done till<b>${PA_M[paDone(e)]}</b></p><p>Should be done till<b>${target ? PA_M[target] : 'Not due'}</b></p><p>Reviewed till<b>${PA_M[e.reviewed_till]}</b></p>
-                <label>Owner<select id="paOwner" data-e="${e.id}">${opt('', 'No owner', e.assigned_to || '')}${(globalTeamMembers || []).map(u => opt(u.id, u.name, e.assigned_to)).join('')}</select></label>
+                <label class="${e.assigned_to ? '' : 'need'}">Person assigned *<select id="paOwner" data-e="${e.id}">${opt('', 'No owner', e.assigned_to || '')}${(globalTeamMembers || []).map(u => opt(u.id, u.name, e.assigned_to)).join('')}</select></label>
+                <label class="${!e.followup_date || paLate(e.followup_date) ? 'need' : ''}">Next follow-up *<input type="date" id="paFollow" data-e="${e.id}" min="${paToday()}" value="${e.followup_date || ''}" class="${paLate(e.followup_date) ? 'late' : ''}"></label>
                 <label>How often<select id="paFreq" data-e="${e.id}">${Object.entries(PA_EVERY).map(([v, t]) => opt(v, t, e.frequency)).join('')}</select></label></div>
-            <p class="pa-sub" style="padding-bottom:12px">Click a month to update it: mark it done, write a remark or note what the client has to send. A purple dot means it has a remark.</p>
+            <div class="pa-note"><label>Comment<textarea id="paNote" rows="1" placeholder="Write a comment about this client"></textarea></label><button class="pa-btn" data-pa="note" data-e="${e.id}">Save comment</button></div>
+            <p class="pa-sub" style="padding-bottom:12px">Click a month to update it: mark it done, write a comment or note what the client has to send. A purple dot means it has a comment.</p>
             ${areas}
             ${once.length ? `<div class="pa-once"><h4>Once a year</h4>${once.map(i => `<label><input type="checkbox" id="paOnce-${i.id}" data-once="${i.id}" data-e="${e.id}" ${e.once_done?.[i.id] ? 'checked' : ''}>${paEsc(i.item)}</label>`).join('')}</div>` : ''}
             <div class="pa-once" style="margin-top:12px"><h4>Recent updates</h4><div class="pa-sub">${!log ? 'Loading...' : log.length ? log.slice(0, 8).map(l => `<p>${paEsc(l.note)}${l.remark ? `: ${paEsc(l.remark)}` : ''} <span style="opacity:.8">(${paEsc(paUserName(l.user_id) || 'Office')}, ${paAgo(l.created_at)})</span></p>`).join('') : 'No updates yet.'}</div></div>
-            <div class="pa-foot"><button data-pa="profile" data-e="${e.id}">Client profile</button><button data-pa="export" data-e="${e.id}">Export to Excel</button><button data-pa="archive" data-e="${e.id}">${e.is_archived ? 'Restore' : 'Archive'}</button><button class="pa-del" data-pa="remove" data-e="${e.id}">Remove audit</button></div>
+            <div class="pa-foot"><button data-pa="profile" data-e="${e.id}">Client profile</button><button data-pa="export" data-e="${e.id}">Export to Excel</button><button data-pa="archive" data-e="${e.id}">${e.is_archived ? 'Restore' : 'Archive'}</button>${paIsAdmin() ? `<button class="pa-del" data-pa="remove" data-e="${e.id}">Remove client</button>` : ''}</div>
         </div>`;
     }
 
@@ -332,7 +369,7 @@
         if (paState.logs[id]) return; // something was logged while this was loading
         paState.logs[id] = data || [];
         // Leave the screen alone while someone is typing; the next redraw shows the log.
-        if (paState.open === id && document.activeElement?.tagName !== 'INPUT') paDraw();
+        if (paState.open === id && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) paDraw();
         if (paState.month?.e === id) paDrawMonth();
     }
 
@@ -445,6 +482,14 @@
             sel.focus();
             try { sel.showPicker(); } catch (_) { /* the focused list is enough */ }
         },
+        note: d => {
+            const box = document.getElementById('paNote'), text = box.value.trim();
+            if (!text) { box.focus(); return showToast('Write a comment first.', 'warning'); }
+            if (!paReady(d.e)) return;
+            box.value = '';
+            paChange(d.e, 'Comment', () => {}, false, { remark: text });
+            showToast('Comment saved.', 'success');
+        },
         month: d => paOpenMonth(d.e, d.area, Number(d.m)),
         ask: d => paChange(d.e, `${d.area}: asked the client`, e => { paEditArea(e, d.area, { asked_at: new Date().toISOString(), ask_text: null, received_at: null }); e.reminded_at = null; }),
         got: d => paChange(d.e, `${d.area}: received from the client`, e => paEditArea(e, d.area, { asked_at: null, ask_text: null, received_at: new Date().toISOString() })),
@@ -479,6 +524,8 @@
 
     document.addEventListener('click', ev => {
         const b = ev.target.closest('#view-periodic-audits [data-pa]');
+        const status = ['ask', 'got', 'query', 'answered', 'need', 'unneed', 'sign', 'sent', 'remind'];
+        if (b && !b.disabled && status.includes(b.dataset.pa) && !paReady(b.dataset.e)) return;
         if (b && !b.disabled) paActions[b.dataset.pa]?.({ ...b.dataset });
     });
 
@@ -491,8 +538,13 @@
         const t = ev.target, d = t.dataset;
         if (!t.closest?.('.pa-open')) return;
         if (t.id === 'paOwner') paChange(d.e, t.value ? 'Owner: ' + paUserName(t.value) : 'Owner removed', e => { e.assigned_to = t.value || null; });
-        else if (t.id === 'paFreq') paChange(d.e, 'Update ' + PA_EVERY[t.value].toLowerCase(), e => { e.frequency = t.value; });
+        else if (t.id === 'paFollow') {
+            if (t.value && t.value < '2000') return; // the year is still being typed
+            if (paLate(t.value)) { showToast('The follow-up date cannot be in the past.', 'warning'); return paDraw(); }
+            paChange(d.e, t.value ? 'Follow-up on ' + paDay(t.value) : 'Follow-up date removed', e => { e.followup_date = t.value || null; }, true);
+        } else if (t.id === 'paFreq') paChange(d.e, 'Update ' + PA_EVERY[t.value].toLowerCase(), e => { e.frequency = t.value; });
         else if (d.once) {
+            if (!paReady(d.e)) { t.checked = !t.checked; return; }
             const item = paTemplate(paEng(d.e).template_id).items.find(i => i.id === d.once);
             paChange(d.e, `${item.item}: ${t.checked ? 'done' : 'not done'}`, e => { e.once_done = { ...e.once_done, [d.once]: t.checked }; });
         } else if (d.q) paChange(d.e, `${d.area} query: ${t.value.trim()}`, e => { const q = e.queries.find(x => x.id === d.q); if (q) q.question = t.value.trim(); }, true, { area: d.area, month: paEng(d.e).queries.find(x => x.id === d.q)?.month });
@@ -507,6 +559,13 @@
         document.getElementById('paMonthTitle').innerText = `${area}, ${PA_M[m]} ${paYear(e, m)}`;
         document.getElementById('paMonthRemark').value = '';
         document.getElementById('paMonthAsk').value = '';
+        const who = document.getElementById('paMonthWho'), date = document.getElementById('paMonthDate');
+        who.innerHTML = '<option value="">Choose</option>' + (globalTeamMembers || []).map(u => `<option value="${u.id}">${paEsc(u.name)}</option>`).join('');
+        who.value = e.assigned_to || '';
+        date.min = paToday();
+        date.value = e.followup_date || '';
+        date.classList.toggle('late', paLate(e.followup_date));
+        [who, date].forEach(x => x.classList.remove('need'));
         const points = paTemplate(e.template_id).items.filter(i => (i.section || 'General') === area);
         document.getElementById('paMonthPoints').innerHTML = `<h4>What to check</h4><ul>${points.map(p => `<li>${paEsc(p.item)}${p.guidance ? `. ${paEsc(p.guidance)}` : ''}</li>`).join('')}</ul>`;
         paDrawMonth();
@@ -534,13 +593,33 @@
             : (list(PA_M[m], mine) || `<p class="pa-sub">No updates for ${PA_M[m]} yet.</p>`) + list(`Other updates in ${paEsc(area)}`, rows.filter(x => x.month !== m));
     }
 
+    // Person and follow-up date from the drawer; null (with a message) when one is missing.
+    function paMonthBasics() {
+        const who = document.getElementById('paMonthWho'), date = document.getElementById('paMonthDate');
+        const msg = paMissing(who.value, date.value);
+        who.classList.toggle('need', !who.value);
+        date.classList.toggle('need', !date.value || paLate(date.value));
+        if (!msg) return { assigned_to: who.value, followup_date: date.value };
+        showToast(msg, 'warning');
+        (who.value ? date : who).focus();
+        return null;
+    }
+
     function paAnswerMonth(q) {
-        paActions.answered({ e: paState.month.e, area: paState.month.area, q });
+        const basics = paMonthBasics();
+        if (!basics) return;
+        const { e: id, area } = paState.month, row = paEng(id).queries.find(x => x.id === q);
+        paChange(id, `${area}: query answered${row?.question ? ' (' + row.question + ')' : ''}`, x => {
+            Object.assign(x, basics);
+            x.queries = x.queries.filter(y => y.id !== q);
+        }, false, { area, month: row?.month });
         paDrawMonth();
     }
 
     function paCloseMonth(force) {
-        const typed = ['paMonthRemark', 'paMonthAsk'].some(x => document.getElementById(x).value.trim());
+        const now = paState.month && paEng(paState.month.e);
+        const typed = ['paMonthRemark', 'paMonthAsk'].some(x => document.getElementById(x).value.trim())
+            || (now && (document.getElementById('paMonthWho').value !== (now.assigned_to || '') || document.getElementById('paMonthDate').value !== (now.followup_date || '')));
         if (!force && typed && !confirm('Close without saving what you typed?')) return;
         document.getElementById('paMonthDrawer').classList.add('hidden');
         const { e, area, m } = paState.month || {};
@@ -552,12 +631,17 @@
     function paSaveMonth(toggle) {
         const { e: id, area, m } = paState.month, e = paEng(id), a = paAreaRow(e, area);
         const remark = document.getElementById('paMonthRemark').value.trim(), ask = document.getElementById('paMonthAsk').value.trim();
-        if (!toggle && !remark && !ask) return showToast('Write a remark or what is pending from the client.', 'warning');
+        const basics = paMonthBasics();
+        if (!basics) return;
+        const moved = basics.assigned_to !== e.assigned_to || basics.followup_date !== e.followup_date;
+        if (!toggle && !remark && !ask && !moved) return showToast('Write a comment or what is pending from the client.', 'warning');
         const till = !toggle ? a.done_till : a.done_till >= m ? m - 1 : m;
         if (paFloor(e, till) < e.reviewed_till && till < a.done_till && !confirm(`This audit is reviewed till ${PA_M[e.reviewed_till]}. Moving ${area} back to ${PA_M[till]} means it must be reviewed again. Continue?`)) return;
-        const did = [toggle ? (till ? 'done till ' + PA_M[till] : 'not started') : '', ask ? `asked client for ${PA_M[m]} (${ask})` : ''].filter(Boolean);
-        const note = `${area}: ${did.join(', ') || 'remark for ' + PA_M[m]}`;
+        const did = [toggle ? (till ? 'done till ' + PA_M[till] : 'not started') : '', ask ? `asked client for ${PA_M[m]} (${ask})` : '',
+            basics.assigned_to !== e.assigned_to ? 'given to ' + paUserName(basics.assigned_to) : '', basics.followup_date !== e.followup_date ? 'follow-up on ' + paDay(basics.followup_date) : ''].filter(Boolean);
+        const note = `${area}: ${did.join(', ') || 'comment for ' + PA_M[m]}`;
         paChange(id, note, x => {
+            Object.assign(x, basics);
             if (toggle) {
                 const arrived = till >= paTarget(x);
                 paEditArea(x, area, { done_till: till, received_at: null, ...(a.asked_at && arrived ? { asked_at: null, ask_text: null } : {}) });
@@ -607,6 +691,7 @@
     }
 
     async function paDeleteEngagement(id) {
+        if (!paIsAdmin()) return showToast('Only an admin can remove clients.', 'warning');
         const e = paEng(id);
         if (!confirm(`Remove the periodic audit for ${paClientName(e.client_id)} (${paFyLabel(e.fy)})?\n\nAll its progress and history will be permanently deleted. Use Archive instead to keep the history.`)) return;
         await paState.saving;
@@ -619,11 +704,56 @@
         paRenderList();
     }
 
+    // Remove clients: the counterpart of Add clients, admins only (the database checks this too).
+    function paOpenRemoveModal() {
+        if (!paIsAdmin()) return showToast('Only an admin can remove clients.', 'warning');
+        paState.removeSelected = new Set();
+        document.getElementById('paRemoveSearch').value = '';
+        paRenderRemoveList();
+        document.getElementById('paRemoveModal').classList.remove('hidden');
+    }
+
+    function paRenderRemoveList() {
+        const q = document.getElementById('paRemoveSearch').value.toLowerCase().trim();
+        const rows = paState.engagements.map(e => [e, paClientName(e.client_id)]).filter(r => !q || r[1].toLowerCase().includes(q)).sort((a, b) => a[1].localeCompare(b[1]));
+        const several = paState.templates.length > 1;
+        document.getElementById('paRemoveList').innerHTML = rows.map(([e, name]) => `<label class="flex items-center gap-3 px-4 py-2.5 cursor-pointer hover:bg-slate-50">
+            <input type="checkbox" class="w-4 h-4" ${paState.removeSelected.has(e.id) ? 'checked' : ''} onchange="paToggleRemove('${e.id}', this.checked)">
+            <span class="flex-1">${paEsc(name)}${several ? ` (${paEsc(paTemplate(e.template_id)?.name)})` : ''}</span><span class="pa-sub">${e.is_archived ? 'Archived' : 'Done till ' + PA_M[paDone(e)]}</span></label>`).join('') || '<p class="p-6 text-center pa-sub">No clients found.</p>';
+        paToggleRemove();
+    }
+
+    function paToggleRemove(id, on) {
+        if (id) paState.removeSelected[on ? 'add' : 'delete'](id);
+        const n = paState.removeSelected.size;
+        document.getElementById('paRemoveGo').innerText = n ? `Remove ${n}` : 'Remove';
+        document.getElementById('paRemoveArchive').innerText = n ? `Archive ${n}` : 'Archive';
+    }
+
+    async function paRemoveSelected(archive) {
+        const ids = [...paState.removeSelected];
+        if (!ids.length) return showToast('Select at least one client.', 'warning');
+        const names = ids.map(id => paClientName(paEng(id).client_id));
+        if (!archive && !confirm(`Remove ${paPlural(ids.length, 'client')} from Periodic Audits (${paFyLabel(paState.fy)})?\n\n${names.slice(0, 10).join('\n')}${names.length > 10 ? `\nand ${names.length - 10} more` : ''}\n\nTheir audit work and history here will be deleted for ever.`)) return;
+        await paState.saving;
+        const table = supabaseClient.from('periodic_audit_engagements');
+        const { data, error } = await (archive ? table.update({ is_archived: true }) : table.delete()).in('id', ids).select('id');
+        if (error) return showToast('Could not remove: ' + error.message, 'error');
+        const gone = new Set((data || []).map(r => r.id));
+        if (archive) paState.engagements.forEach(e => { if (gone.has(e.id)) e.is_archived = true; });
+        else paState.engagements = paState.engagements.filter(e => !gone.has(e.id));
+        if (gone.has(paState.open)) paState.open = null;
+        paHideUndo();
+        paCloseModal('paRemoveModal');
+        showToast(`${paPlural(gone.size, 'client')} ${archive ? 'archived' : 'removed'}.`, gone.size === ids.length ? 'success' : 'warning');
+        paRenderList();
+    }
+
     function paExport(id) {
         if (typeof XLSX === 'undefined') return;
         const e = paEng(id), tpl = paTemplate(e.template_id), client = paClientName(e.client_id);
         const aoa = [
-            ['Client', client], ['Checklist', tpl.name], ['Year', paFyLabel(e.fy)], ['Owner', paUserName(e.assigned_to)],
+            ['Client', client], ['Checklist', tpl.name], ['Year', paFyLabel(e.fy)], ['Person assigned', paUserName(e.assigned_to)], ['Next follow-up', e.followup_date ? paDay(e.followup_date) : ''],
             ['Audit done till', PA_M[paDone(e)]], ['Should be done till', PA_M[paTarget(e)]], ['Reviewed till', PA_M[e.reviewed_till]], [],
             ['Area', 'Done till', 'Months left', 'Waiting on client for', 'Open queries', 'Updated by', 'Updated on']
         ];
