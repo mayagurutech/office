@@ -240,7 +240,9 @@
             });
             const [tpl, eng, areas, queries] = await Promise.all([
                 supabaseClient.from('periodic_audit_templates').select('*').order('name'),
-                supabaseClient.from('periodic_audit_engagements').select('*').eq('fy', fy),
+                // each audit with its latest update only
+                supabaseClient.from('periodic_audit_engagements').select('*, last:periodic_audit_log(user_id, note, remark, created_at)').eq('fy', fy)
+                    .order('created_at', { referencedTable: 'last', ascending: false }).limit(1, { referencedTable: 'last' }),
                 child('periodic_audit_areas', 'engagement_id, area, done_till, not_needed, asked_at, ask_text, received_at, updated_by, updated_at'),
                 child('periodic_audit_queries', 'id, engagement_id, area, month, question, created_by, created_at')
             ]);
@@ -248,7 +250,7 @@
             if (seq !== paState.loadSeq) return; // a newer load (another year) took over
 
             paState.templates = tpl.data || [];
-            paState.engagements = (eng.data || []).map(e => ({ ...e, areas: {}, queries: [] }));
+            paState.engagements = (eng.data || []).map(e => ({ ...e, last: e.last?.[0] || null, areas: {}, queries: [] }));
             const byId = Object.fromEntries(paState.engagements.map(e => [e.id, e]));
             areas.data.forEach(({ periodic_audit_engagements, ...r }) => { if (byId[r.engagement_id]) byId[r.engagement_id].areas[r.area] = r; });
             queries.data.forEach(({ periodic_audit_engagements, ...r }) => { if (byId[r.engagement_id]) byId[r.engagement_id].queries.push(r); });
@@ -327,14 +329,14 @@
         container.innerHTML = groups.map(([t, list]) => {
             const names = paAreaNames(t);
             return `<div style="--n:${names.length}">${groups.length > 1 ? `<p class="pa-tpl">${paEsc(t.name)}</p>` : ''}
-                <div class="pa-cols"><span>Client</span><span>Follow-up</span><span>Audit done till</span>${names.map(n => `<span>${paEsc(n)}</span>`).join('')}<span>What to do</span></div>
+                <div class="pa-cols"><span>Client</span><span>Follow-up</span><span>Audit done till</span>${names.map(n => `<span>${paEsc(n)}</span>`).join('')}<span>Latest update</span></div>
                 ${list.map(e => paRowHtml(e, names)).join('')}</div>`;
         }).join('');
         if (focusSel) container.querySelector(focusSel)?.focus({ preventScroll: true });
     }
 
     function paRowHtml(e, names) {
-        const next = paNext(e), done = paDone(e), target = paTarget(e), lag = Math.max(0, target - done);
+        const last = e.last, done = paDone(e), target = paTarget(e), lag = Math.max(0, target - done);
         const cells = names.map(n => {
             const a = paAreaRow(e, n);
             if (a.not_needed) return `<div class="pa-cell off"><em>${paEsc(n)}</em>–<small>Not needed</small></div>`;
@@ -348,7 +350,7 @@
                 <div class="pa-fu ${paLate(e.followup_date) ? 'pa-red' : ''}">${e.followup_date ? paDay(e.followup_date) + (paLate(e.followup_date) ? '<small>Passed</small>' : e.followup_date === paToday() ? '<small>Today</small>' : '') : '<span class="pa-sub">Not set</span>'}</div>
                 <div class="pa-till">${PA_M[done]}<small class="${lag ? 'pa-red' : 'pa-sub'}">${lag ? paPlural(lag, 'month') + ' behind' : 'Up to date'}</small></div>
                 <div class="pa-areas">${cells}</div>
-                ${next.btn && !e.is_archived ? `<button class="pa-btn ${next.k} ${next.act === 'sign' ? 'pa-pri' : ''}" data-pa="${next.act}" data-e="${e.id}">${next.btn}</button>` : '<span></span>'}
+                ${last ? `<div class="pa-cm" title="${paEsc(last.remark ? last.note + ': ' + last.remark : last.note)}"><p>${paEsc(last.remark || last.note)}</p><small>${paEsc(paUserName(last.user_id) || 'Office')}, ${paWhen(last.created_at)}</small></div>` : '<div class="pa-cm"><small>No updates yet</small></div>'}
             </div>`;
     }
 
@@ -470,6 +472,7 @@
         const me = currentUser?.id || null;
         const e = paEng(id);
         const log = { engagement_id: id, user_id: me, note, created_at: new Date().toISOString(), area: about?.area || paAreaNames(paTemplate(e.template_id)).find(n => note.replace(/^Undone: /, '').startsWith(n + ':')) || null, month: about?.month || null, remark: about?.remark || null };
+        e.last = log;
         if (paState.logs[id]) paState.logs[id].unshift(log);
         const run = async () => {
             if (window.ensureStaffSession && !(await window.ensureStaffSession())) throw new Error('please log in again');
@@ -526,13 +529,6 @@
             document.getElementById('paClientBody').scrollTop = 0;
             document.getElementById('paClientClose').focus({ preventScroll: true });
             if (!paState.logs[d.e]) paLoadLog(d.e);
-        },
-        owner: d => {
-            if (paState.open !== d.e) paActions.open(d);
-            if (paState.open !== d.e) return;
-            const sel = document.getElementById('paOwner');
-            sel.focus();
-            try { sel.showPicker(); } catch (_) { /* the focused list is enough */ }
         },
         more: () => { paState.allLog = !paState.allLog; paDraw(); },
         save: d => {
