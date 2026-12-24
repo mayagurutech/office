@@ -347,7 +347,7 @@
         return `<div class="pa-row" data-pa="open" data-e="${e.id}">
                 <div><button class="pa-nm" data-pa="open" data-e="${e.id}" aria-haspopup="dialog">${paEsc(paClientName(e.client_id))}</button>
                     <p class="pa-sub">${paEsc(paUserName(e.assigned_to)) || '<span class="pa-red">No owner</span>'} · ${PA_EVERY[e.frequency].toLowerCase()}</p></div>
-                <div class="pa-fu ${paLate(e.followup_date) ? 'pa-red' : ''}">${e.followup_date ? paDay(e.followup_date) + (paLate(e.followup_date) ? '<small>Passed</small>' : e.followup_date === paToday() ? '<small>Today</small>' : '') : '<span class="pa-sub">Not set</span>'}</div>
+                <div class="pa-fu ${paLate(e.followup_date) ? 'pa-red' : ''}">${e.followup_date ? paDay(e.followup_date) + (paLate(e.followup_date) ? '<small>Passed</small>' : e.followup_date === paToday() ? '<small>Today</small>' : '') : '<span class="pa-unset">Not set</span>'}</div>
                 <div class="pa-till">${PA_M[done]}<small class="${lag ? 'pa-red' : 'pa-sub'}">${lag ? paPlural(lag, 'month') + ' behind' : 'Up to date'}</small></div>
                 <div class="pa-areas">${cells}</div>
                 ${last ? `<div class="pa-cm" title="${paEsc(last.remark ? last.note + ': ' + last.remark : last.note)}"><p>${paEsc(last.remark || last.note)}</p><small>${paEsc(paUserName(last.user_id) || 'Office')}, ${paWhen(last.created_at)}</small></div>` : '<div class="pa-cm"><small>No updates yet</small></div>'}
